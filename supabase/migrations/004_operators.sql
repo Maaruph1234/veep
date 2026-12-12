@@ -60,6 +60,11 @@ begin
   if pvc = '' then new.pvc_number := null;
   elsif pvc !~ '^[A-Z0-9]{10,25}$' then raise exception 'PVC number must be 10 to 25 letters and numbers';
   else new.pvc_number := pvc; end if;
+  if new.pvc_number is not null then
+    select sp.sponsor_name into st from supporter_records r join sponsors sp on sp.id = r.sponsor_id
+      where r.pvc_number = new.pvc_number and r.id <> new.id limit 1;
+    if found then raise exception 'This PVC number is already recorded under sponsor: %', st; end if;
+  end if;
   new.updated_at := now();
   return new;
 end $$;

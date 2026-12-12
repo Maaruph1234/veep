@@ -7,7 +7,7 @@ const GENDERS = ['Male', 'Female', 'Prefer not to say']
 const DIS = ['Person with Disability', 'Non-disabled', 'Prefer not to say']
 const PAGE = 25
 const NEW = '__new__'
-const mapErr = (m: string) => /supporter_pvc_uniq|duplicate key/i.test(m) ? 'This PVC number has already been recorded for another voter.' : m
+const mapErr = (m: string) => /supporter_pvc_uniq|duplicate key/i.test(m) ? 'This PVC number has already been recorded for another voter.' : m.replace(/^.*(This PVC number is already recorded under sponsor: .*)$/, '$1')
 const okDob = (d: string) => { const t = new Date(d), m = new Date(); m.setFullYear(m.getFullYear() - 18); return !isNaN(+t) && t <= m && t.getFullYear() >= 1900 }
 
 function useOpts(table: string, col: string | null, parent: string) {

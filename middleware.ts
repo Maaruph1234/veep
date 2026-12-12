@@ -9,7 +9,7 @@ export async function middleware(req: NextRequest) {
     const u = req.nextUrl.clone(); u.pathname = p.startsWith('/admin') ? '/admin/login' : '/'
     return NextResponse.redirect(u)
   }
-  const protectedPath = p.startsWith('/staff') || p.startsWith('/dashboard') || (p.startsWith('/admin') && p !== '/admin/login')
+  const protectedPath = p.startsWith('/staff') || (p.startsWith('/admin') && p !== '/admin/login')
   if (!url || !key) {
     console.error('Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY')
     return protectedPath ? toLogin() : res
@@ -33,4 +33,4 @@ export async function middleware(req: NextRequest) {
     return protectedPath ? toLogin() : res
   }
 }
-export const config = { matcher: ['/dashboard/:path*', '/staff/:path*', '/admin/:path*'] }
+export const config = { matcher: ['/staff/:path*', '/admin/:path*'] }
