@@ -29,7 +29,7 @@ function PillNav() {
   )
   return (
     <nav className="flex shrink-0 items-center gap-1 rounded-full bg-white p-1 ring-1 ring-[#2da64e]/40 shadow">
-      {link('/', 'Sponsor', path === '/')}
+      {link('/', 'Operator', path === '/')}
       {link('/admin/login', 'Admin', path === '/admin/login')}
     </nav>
   )

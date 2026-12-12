@@ -11,7 +11,7 @@ export default async function Admin() {
         <section className="hero-bg rounded-3xl p-6 text-white shadow-xl sm:p-8">
           <p className="text-sm font-semibold text-white/70">Super Administrator</p>
           <h1 className="mt-1 text-3xl font-black tracking-tight sm:text-4xl">Control room</h1>
-          <p className="mt-2 max-w-xl text-sm text-white/80">Create sponsors, issue tokens and review activity.</p>
+          <p className="mt-2 max-w-xl text-sm text-white/80">Manage operators, assign sponsors and review all records.</p>
         </section>
         <AdminPanel />
       </main>

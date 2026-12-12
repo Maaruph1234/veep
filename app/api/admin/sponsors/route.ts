@@ -1,71 +1,88 @@
 import { NextResponse } from 'next/server'
-import { createHash, randomBytes, randomUUID } from 'crypto'
 import { supabaseAdmin } from '@/lib/supabase/admin'
-import { supabaseServer } from '@/lib/supabase/server'
-import { sponsorEmail as emailOf } from '@/lib/sponsorEmail'
+import { adminUser } from '@/lib/adminUser'
 
-const newToken = () => 'VEEP-' + randomBytes(32).toString('base64url')
-const hashOf = (t: string) => createHash('sha256').update(t).digest('hex')
-
-async function adminUser() {
-  const sb = supabaseServer()
-  const { data: { user } } = await sb.auth.getUser()
-  if (!user) return null
-  const { data: p } = await sb.from('profiles').select('role,status').eq('id', user.id).maybeSingle()
-  return p?.role === 'admin' && p.status === 'active' ? user : null
-}
+const bad = (m: string, s = 400) => NextResponse.json({ error: m }, { status: s })
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+const cleanName = (s: any) => String(s ?? '').replace(/\s+/g, ' ').trim()
 
 async function handle(req: Request) {
   const admin = await adminUser()
-  if (!admin) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  if (!admin) return bad('Forbidden', 403)
   const b = await req.json().catch(() => ({}))
   const db = supabaseAdmin()
-  const log = (action: string, sponsorId: string) =>
-    db.from('audit_logs').insert({ actor_id: admin.id, actor_role: 'admin', action, target_type: 'sponsor', target_id: sponsorId })
-  const days = Number.isFinite(+b.expires_days) && +b.expires_days > 0 ? Math.min(+b.expires_days, 3650) : null
-  const expires = days ? new Date(Date.now() + days * 864e5).toISOString() : null
+  const log = (action: string, id: string | null, details: any = {}) =>
+    db.from('audit_logs').insert({ actor_id: admin.id, actor_role: 'admin', action, target_type: 'sponsor', target_id: id, details })
+  const { data: cats } = await db.from('sponsor_categories').select('id,name')
+  const catIds = new Set((cats || []).map(c => c.id))
+
+  async function assign(operatorId: string, ids: string[]) {
+    if (!operatorId || !ids.length) return
+    await db.from('operator_sponsors').upsert(ids.map(sponsor_id => ({ sponsor_id, operator_id: operatorId, assigned_at: new Date().toISOString() })), { onConflict: 'sponsor_id' })
+  }
+  async function checkOperator(id: any) {
+    if (!id) return null
+    const { data } = await db.from('profiles').select('id').eq('id', id).eq('role', 'operator').eq('status', 'active').maybeSingle()
+    return data?.id as string | null
+  }
 
   if (b.action === 'create') {
-    const name = String(b.name || '').trim()
-    if (name.length < 2 || name.length > 120) return NextResponse.json({ error: 'Enter a sponsor name' }, { status: 400 })
-    const id = randomUUID(), token = newToken()
-    const { data: u, error } = await db.auth.admin.createUser({ email: emailOf(id), password: token, email_confirm: true })
-    if (error || !u.user) return NextResponse.json({ error: 'Could not create account: ' + (error?.message || 'no user returned') }, { status: 500 })
-    const uid = u.user.id
-    const r1 = await db.from('profiles').insert({ id: uid, full_name: name, role: 'sponsor' })
-    const r2 = await db.from('sponsors').insert({ id, user_id: uid, sponsor_name: name })
-    const r3 = await db.from('access_tokens').insert({ sponsor_id: id, token_hash: hashOf(token), expires_at: expires })
-    if (r1.error || r2.error || r3.error) { await db.auth.admin.deleteUser(uid); return NextResponse.json({ error: 'Could not save sponsor: ' + [r1, r2, r3].map(r => r.error?.message).filter(Boolean).join(' | ') }, { status: 500 }) }
-    await log('create_sponsor', id)
-    return NextResponse.json({ token })   // shown once, never stored in plain text
+    const name = cleanName(b.name)
+    if (name.length < 2 || name.length > 120) return bad('Enter the sponsor name')
+    if (!catIds.has(+b.category_id)) return bad('Choose a position')
+    const op = b.operator_id ? await checkOperator(b.operator_id) : null
+    if (b.operator_id && !op) return bad('Operator not found')
+    const { data, error } = await db.from('sponsors').insert({ sponsor_name: name, category_id: +b.category_id, onboarded_at: new Date().toISOString() }).select('id').single()
+    if (error || !data) return bad('Could not save: ' + (error?.message || 'unknown'), 500)
+    if (op) await assign(op, [data.id])
+    await log('create_sponsor', data.id)
+    return NextResponse.json({ ok: true, id: data.id })
   }
 
-  const { data: sp } = await db.from('sponsors').select('id,user_id,status').eq('id', b.sponsor_id).maybeSingle()
-  if (!sp) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  const revokeAll = () => db.from('access_tokens').update({ revoked_at: new Date().toISOString() }).eq('sponsor_id', sp.id).is('revoked_at', null)
+  if (b.action === 'update') {
+    const patch: any = {}
+    if (b.name !== undefined) { const n = cleanName(b.name); if (n.length < 2 || n.length > 120) return bad('Enter the sponsor name'); patch.sponsor_name = n }
+    if (b.category_id !== undefined) { if (!catIds.has(+b.category_id)) return bad('Choose a position'); patch.category_id = +b.category_id }
+    if (b.status !== undefined) { if (!['active', 'inactive'].includes(b.status)) return bad('Bad status'); patch.status = b.status }
+    if (!Object.keys(patch).length) return bad('Nothing to change')
+    const { error } = await db.from('sponsors').update(patch).eq('id', b.sponsor_id)
+    if (error) return bad(error.message, 500)
+    await log('update_sponsor', b.sponsor_id, Object.keys(patch))
+    return NextResponse.json({ ok: true })
+  }
 
-  if (b.action === 'reset') {
-    const token = newToken()
-    await revokeAll()
-    await db.auth.admin.updateUserById(sp.user_id, { password: token })
-    await db.from('access_tokens').insert({ sponsor_id: sp.id, token_hash: hashOf(token), expires_at: expires })
-    await log('reset_token', sp.id)
-    return NextResponse.json({ token })
+  if (b.action === 'import') {
+    const rows: any[] = Array.isArray(b.rows) ? b.rows.slice(0, 1000) : []
+    if (!rows.length) return bad('No rows')
+    const op = b.operator_id ? await checkOperator(b.operator_id) : null
+    const byName = new Map((cats || []).map(c => [norm(c.name), c.id]))
+    const seen = new Set<string>()
+    for (let i = 0; ; i += 1000) {
+      const { data } = await db.from('sponsors').select('sponsor_name,category_id').range(i, i + 999)
+      for (const s of data || []) seen.add(norm(s.sponsor_name) + '|' + s.category_id)
+      if (!data || data.length < 1000) break
+    }
+    const ok: any[] = []; const errors: string[] = []; let skipped = 0
+    rows.forEach((r, i) => {
+      const name = cleanName(r.name); const pos = cleanName(r.position)
+      const cid = /^\d+$/.test(pos) ? (catIds.has(+pos) ? +pos : undefined) : byName.get(norm(pos))
+      if (name.length < 2 || name.length > 120) { errors.push(`Row ${i + 1}: name is missing or too long`); return }
+      if (cid === undefined) { errors.push(`Row ${i + 1}: position "${pos}" not recognised`); return }
+      const key = norm(name) + '|' + cid
+      if (seen.has(key)) { skipped++; return }
+      seen.add(key); ok.push({ sponsor_name: name, category_id: cid, onboarded_at: new Date().toISOString() })
+    })
+    let added = 0
+    for (let i = 0; i < ok.length; i += 500) {
+      const { data, error } = await db.from('sponsors').insert(ok.slice(i, i + 500)).select('id')
+      if (error) { errors.push('Save failed: ' + error.message); break }
+      added += data?.length || 0
+      if (op) await assign(op, (data || []).map(d => d.id))
+    }
+    await log('import_sponsors', null, { added, skipped, errors: errors.length })
+    return NextResponse.json({ added, skipped, errors: errors.slice(0, 50), error_count: errors.length })
   }
-  if (b.action === 'revoke') {
-    await revokeAll()
-    await db.auth.admin.updateUserById(sp.user_id, { password: randomBytes(32).toString('hex') })
-    await log('revoke_token', sp.id)
-    return NextResponse.json({ ok: true })
-  }
-  if (b.action === 'set_status' && ['active', 'inactive'].includes(b.status)) {
-    await db.from('sponsors').update({ status: b.status }).eq('id', sp.id)
-    await db.from('profiles').update({ status: b.status }).eq('id', sp.user_id)
-    await db.auth.admin.updateUserById(sp.user_id, { ban_duration: b.status === 'inactive' ? '876000h' : 'none' })
-    await log(b.status === 'inactive' ? 'deactivate_sponsor' : 'activate_sponsor', sp.id)
-    return NextResponse.json({ ok: true })
-  }
-  return NextResponse.json({ error: 'Bad request' }, { status: 400 })
+  return bad('Bad request')
 }
 
 export async function POST(req: Request) {

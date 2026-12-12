@@ -7,6 +7,7 @@ const GENDERS = ['Male', 'Female', 'Prefer not to say']
 const DIS = ['Person with Disability', 'Non-disabled', 'Prefer not to say']
 const PAGE = 25
 const NEW = '__new__'
+const mapErr = (m: string) => /supporter_pvc_uniq|duplicate key/i.test(m) ? 'This PVC number has already been recorded for another voter.' : m
 const okDob = (d: string) => { const t = new Date(d), m = new Date(); m.setFullYear(m.getFullYear() - 18); return !isNaN(+t) && t <= m && t.getFullYear() >= 1900 }
 
 function useOpts(table: string, col: string | null, parent: string) {
@@ -22,8 +23,8 @@ function useOpts(table: string, col: string | null, parent: string) {
   return o
 }
 
-function RecordForm({ initial, onClose, onSaved }: { initial?: any; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState<any>(initial ? { ...initial } : { full_name: '', lga_id: '', ward_id: '', polling_unit_id: '', gender: '', disability_status: '', date_of_birth: '', consent: false })
+function RecordForm({ initial, sponsorId, onClose, onSaved }: { initial?: any; sponsorId?: string; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState<any>(initial ? { ...initial, pvc_number: initial.pvc_number ?? '' } : { full_name: '', pvc_number: '', lga_id: '', ward_id: '', polling_unit_id: '', gender: '', disability_status: '', date_of_birth: '', consent: false })
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [newPu, setNewPu] = useState('')
   const lgas = useOpts('local_governments', null, ''), wards = useOpts('wards', 'lga_id', f.lga_id), pus = useOpts('polling_units', 'ward_id', f.ward_id)
   const set = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }))
@@ -35,6 +36,8 @@ function RecordForm({ initial, onClose, onSaved }: { initial?: any; onClose: () 
     if (addingPu && newPu.trim().length < 2) return setErr('Type the polling unit name')
     if (!f.gender || !f.disability_status) return setErr('Select gender and disability status')
     if (!f.date_of_birth || !okDob(f.date_of_birth)) return setErr('Enter a valid date of birth (18 or older)')
+    const pvc = String(f.pvc_number || '').replace(/[\s-]/g, '').toUpperCase()
+    if (pvc && !/^[A-Z0-9]{10,25}$/.test(pvc)) return setErr('PVC number must be 10 to 25 letters and numbers')
     if (!f.consent) return setErr('Consent must be confirmed')
     setBusy(true); setErr('')
     let puId = f.polling_unit_id
@@ -43,9 +46,10 @@ function RecordForm({ initial, onClose, onSaved }: { initial?: any; onClose: () 
       if (r.error || !r.data) { setErr(r.error?.message || 'Could not add the polling unit'); setBusy(false); return }
       puId = r.data
     }
-    const row = { full_name: f.full_name.trim(), lga_id: f.lga_id, ward_id: f.ward_id, polling_unit_id: puId, gender: f.gender, disability_status: f.disability_status, date_of_birth: f.date_of_birth, consent_recorded: true }
+    const row: any = { full_name: f.full_name.trim(), pvc_number: pvc || null, lga_id: f.lga_id, ward_id: f.ward_id, polling_unit_id: puId, gender: f.gender, disability_status: f.disability_status, date_of_birth: f.date_of_birth, consent_recorded: true }
+    if (!initial) row.sponsor_id = sponsorId
     const { error } = initial ? await sb.from('supporter_records').update(row).eq('id', initial.id) : await sb.from('supporter_records').insert(row)
-    if (error) { setErr(error.message); setBusy(false) } else { onSaved(); onClose() }
+    if (error) { setErr(mapErr(error.message)); setBusy(false) } else { onSaved(); onClose() }
   }
   const L = ({ t, children }: any) => <label className="block text-sm"><span className="mb-1 block font-medium text-slate-700">{t}</span>{children}</label>
   return (
@@ -53,6 +57,7 @@ function RecordForm({ initial, onClose, onSaved }: { initial?: any; onClose: () 
       <div className="card w-full max-w-lg space-y-3 p-5 shadow-lg">
         <h2 className="text-lg font-semibold text-navy">{initial ? 'Edit record' : 'Add record'}</h2>
         <L t="Name"><input className="input" maxLength={150} value={f.full_name} onChange={e => set('full_name', e.target.value)} /></L>
+        <L t="PVC Number (optional)"><input className="input font-mono uppercase" maxLength={30} placeholder="e.g. 90F5B2C8A1D3E4F5A6B" value={f.pvc_number} onChange={e => set('pvc_number', e.target.value)} /></L>
         <L t="Local Government Area"><select className="input" value={f.lga_id} onChange={e => setF({ ...f, lga_id: e.target.value, ward_id: '', polling_unit_id: '' })}><option value="">Select</option>{lgas.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></L>
         <L t="Ward"><select className="input" value={f.ward_id} disabled={!f.lga_id} onChange={e => setF({ ...f, ward_id: e.target.value, polling_unit_id: '' })}><option value="">Select</option>{wards.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></L>
         <L t="Polling Unit"><select className="input" value={f.polling_unit_id} disabled={!f.ward_id} onChange={e => set('polling_unit_id', e.target.value)}><option value="">Select</option>{pus.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}{f.ward_id && <option value={NEW}>+ My polling unit is not listed</option>}</select></L>
@@ -76,18 +81,19 @@ function Cell({ r, field, type, opts, reload, setMsg }: any) {
   const [on, setOn] = useState(false); const [v, setV] = useState(r[field])
   async function commit(val: string) {
     setOn(false)
-    if (val === r[field]) return
+    if (val === (r[field] ?? '')) return
     if (field === 'full_name' && val.trim().length < 2) return setMsg('Name is too short')
     if (field === 'date_of_birth' && !okDob(val)) return setMsg('Invalid date of birth')
-    const { error } = await sb.from('supporter_records').update({ [field]: val }).eq('id', r.id)
-    if (error) setMsg(error.message); reload()
+    if (field === 'pvc_number' && val.trim() && !/^[A-Za-z0-9\s-]{10,30}$/.test(val.trim())) return setMsg('PVC number must be 10 to 25 letters and numbers')
+    const { error } = await sb.from('supporter_records').update({ [field]: field === 'pvc_number' ? (val.trim() || null) : val }).eq('id', r.id)
+    if (error) setMsg(mapErr(error.message)); reload()
   }
-  if (!on) return <span className="block min-h-[1.5rem] cursor-text" onClick={() => { setV(r[field]); setOn(true) }}>{r[field]}</span>
+  if (!on) return <span className="block min-h-[1.5rem] cursor-text" onClick={() => { setV(r[field] ?? ''); setOn(true) }}>{r[field]}</span>
   if (opts) return <select autoFocus className="input py-1" value={v} onChange={e => commit(e.target.value)} onBlur={() => setOn(false)}>{opts.map((o: string) => <option key={o}>{o}</option>)}</select>
   return <input autoFocus className="input py-1" type={type} value={v} onChange={e => setV(e.target.value)} onBlur={() => commit(v)} onKeyDown={e => { if (e.key === 'Enter') commit(v); if (e.key === 'Escape') setOn(false) }} />
 }
 
-export default function Sheet({ admin = false, quota }: { admin?: boolean; quota?: number }) {
+export default function Sheet({ admin = false, quota, sponsorId, canExport = false }: { admin?: boolean; quota?: number; sponsorId?: string; canExport?: boolean }) {
   const [rows, setRows] = useState<any[]>([]); const [total, setTotal] = useState(0); const [page, setPage] = useState(0)
   const [sort, setSort] = useState({ col: 'created_at', asc: false })
   const [f, setF] = useState({ q: '', lga: '', ward: '', pu: '', gender: '', dis: '' })
@@ -95,17 +101,18 @@ export default function Sheet({ admin = false, quota }: { admin?: boolean; quota
   const lgas = useOpts('local_governments', null, ''), wards = useOpts('wards', 'lga_id', f.lga), pus = useOpts('polling_units', 'ward_id', f.ward)
 
   const query = useCallback(() => {
-    let q = sb.from('supporter_records').select('*, local_governments(name), wards(name), polling_units(name), sponsors(sponsor_name)', { count: 'exact' })
-    if (f.q.trim()) q = q.ilike('full_name', `%${f.q.trim().replace(/[%_,()]/g, ' ')}%`)
+    let q = sb.from('supporter_records').select('*, local_governments(name), wards(name), polling_units(name), sponsors(sponsor_name), entered:profiles!entered_by(full_name)', { count: 'exact' })
+    if (sponsorId) q = q.eq('sponsor_id', sponsorId)
+    if (f.q.trim()) { const t = f.q.trim().replace(/[%_,().*\\]/g, ' '); q = q.or(`full_name.ilike.%${t}%,pvc_number.ilike.%${t}%`) }
     if (f.lga) q = q.eq('lga_id', f.lga); if (f.ward) q = q.eq('ward_id', f.ward); if (f.pu) q = q.eq('polling_unit_id', f.pu)
     if (f.gender) q = q.eq('gender', f.gender); if (f.dis) q = q.eq('disability_status', f.dis)
     return q
-  }, [f])
+  }, [f, sponsorId])
   const load = useCallback(async () => {
     const { data, count, error } = await query().order(sort.col, { ascending: sort.asc }).range(page * PAGE, page * PAGE + PAGE - 1)
     if (error) setMsg(error.message); else { setRows(data || []); setTotal(count || 0) }
-    const s = await sb.rpc('scope_stats'); if (s.data) setStats(s.data)
-  }, [query, sort, page])
+    const s = await sb.rpc('scope_stats', { p_sponsor: sponsorId ?? null }); if (s.data) setStats(s.data)
+  }, [query, sort, page, sponsorId])
   useEffect(() => { load() }, [load])
   const flt = (k: string, v: string) => { setPage(0); setF(p => ({ ...p, [k]: v, ...(k === 'lga' ? { ward: '', pu: '' } : {}), ...(k === 'ward' ? { pu: '' } : {}) })) }
   const th = (label: string, col?: string) => <th key={label} className="whitespace-nowrap border-b border-slate-200 bg-green-50 px-3 py-3 text-left text-xs font-bold uppercase text-navy">
@@ -126,8 +133,8 @@ export default function Sheet({ admin = false, quota }: { admin?: boolean; quota
     }
     await sb.rpc('log_event', { p_action: 'export', p_details: { format: kind, rows: all.length } })
     const safe = (v: any) => { const s = String(v ?? ''); return /^[=+\-@\t\r]/.test(s) ? "'" + s : s }
-    const head = [...(admin ? ['Sponsor'] : []), 'S/N', 'Name', 'LGA', 'Ward', 'Polling Unit', 'Delimitation Code', 'Date of Birth', 'Gender', 'Status']
-    const data = all.map((r, i) => [...(admin ? [r.sponsors?.sponsor_name] : []), i + 1, r.full_name, r.local_governments?.name, r.wards?.name, r.polling_units?.name, r.delimitation_code, r.date_of_birth, r.gender, r.disability_status].map(safe))
+    const head = [...(admin ? ['Sponsor', 'Entered by'] : []), 'S/N', 'Name', 'PVC Number', 'LGA', 'Ward', 'Polling Unit', 'Delimitation Code', 'Date of Birth', 'Gender', 'Status']
+    const data = all.map((r, i) => [...(admin ? [r.sponsors?.sponsor_name, r.entered?.full_name] : []), i + 1, r.full_name, r.pvc_number, r.local_governments?.name, r.wards?.name, r.polling_units?.name, r.delimitation_code, r.date_of_birth, r.gender, r.disability_status].map(safe))
     if (kind === 'csv') {
       const csv = [head, ...data].map(a => a.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n')
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = 'veep-records.csv'; a.click()
@@ -143,17 +150,17 @@ export default function Sheet({ admin = false, quota }: { admin?: boolean; quota
     <div className="space-y-4">
       {!admin && quota ? (
         <div className="card p-4">
-          <div className="flex items-end justify-between text-sm"><span className="font-semibold text-navy">Your target</span><span className="font-bold text-navy">{stats.total ?? 0} of {quota} voters</span></div>
+          <div className="flex items-end justify-between text-sm"><span className="font-semibold text-navy">Target</span><span className="font-bold text-navy">{stats.total ?? 0} of {quota} voters</span></div>
           <div className="mt-2 h-3 overflow-hidden rounded-full bg-green-50"><div className="h-full rounded-full bg-green-600" style={{ width: `${Math.min(100, ((stats.total ?? 0) / quota) * 100)}%` }} /></div>
-          <p className="mt-2 text-xs text-slate-500">{(stats.total ?? 0) >= quota ? 'Target reached. Well done.' : `${quota - (stats.total ?? 0)} more to go.`}</p>
+          <p className="mt-2 text-xs text-slate-500">{(stats.total ?? 0) >= quota ? 'Target reached.' : `${quota - (stats.total ?? 0)} more to go.`}</p>
         </div>
       ) : null}
       {!admin && <div className="grid grid-cols-2 gap-3 md:grid-cols-5">{card('Total records', stats.total)}{card('Male', stats.male)}{card('Female', stats.female)}{card('With disability', stats.pwd)}{card('Without disability', stats.non_pwd)}</div>}
       <div className="flex flex-wrap items-center gap-2">
         {!admin && <button className="btn-green disabled:opacity-50" disabled={!!quota && (stats.total ?? 0) >= quota} onClick={() => setForm({})}>+ Add new record</button>}
-        <input className="input max-w-xs" placeholder="Search by name" value={f.q} onChange={e => flt('q', e.target.value)} />
-        <button className="btn-ghost" onClick={() => exportAs('xlsx')}>Export Excel</button>
-        <button className="btn-ghost" onClick={() => exportAs('csv')}>Export CSV</button>
+        <input className="input max-w-xs" placeholder="Search name or PVC number" value={f.q} onChange={e => flt('q', e.target.value)} />
+        {(admin || canExport) && <><button className="btn-ghost" onClick={() => exportAs('xlsx')}>Export Excel</button>
+        <button className="btn-ghost" onClick={() => exportAs('csv')}>Export CSV</button></>}
       </div>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
         <select className="input" value={f.lga} onChange={e => flt('lga', e.target.value)}><option value="">All LGAs</option>{lgas.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
@@ -164,13 +171,14 @@ export default function Sheet({ admin = false, quota }: { admin?: boolean; quota
       </div>
       {msg && <p className="text-sm text-apcred">{msg}</p>}
       <div className="card overflow-hidden overflow-x-auto">
-        <table className="min-w-[1000px] w-full text-sm">
-          <thead><tr>{[...(admin ? [th('Sponsor')] : []), th('S/N'), th('Name', 'full_name'), th('LGA'), th('Ward'), th('Polling Unit'), th('Delimitation Code', 'delimitation_code'), th('Date of Birth', 'date_of_birth'), th('Gender', 'gender'), th('Status', 'disability_status'), th('')]}</tr></thead>
+        <table className="min-w-[1100px] w-full text-sm">
+          <thead><tr>{[...(admin ? [th('Sponsor'), th('Entered by')] : []), th('S/N'), th('Name', 'full_name'), th('PVC Number', 'pvc_number'), th('LGA'), th('Ward'), th('Polling Unit'), th('Delimitation Code', 'delimitation_code'), th('Date of Birth', 'date_of_birth'), th('Gender', 'gender'), th('Status', 'disability_status'), th('')]}</tr></thead>
           <tbody>{rows.map((r, i) => (
             <tr key={r.id} className="border-b border-slate-100 hover:bg-green-50/50">
-              {admin && <td className="px-3 py-2">{r.sponsors?.sponsor_name}</td>}
+              {admin && <><td className="px-3 py-2">{r.sponsors?.sponsor_name}</td><td className="px-3 py-2 text-slate-500">{r.entered?.full_name}</td></>}
               <td className="px-3 py-2 text-slate-500">{page * PAGE + i + 1}</td>
               <td className="px-3 py-2"><Cell r={r} field="full_name" type="text" reload={load} setMsg={setMsg} /></td>
+              <td className="px-3 py-2 font-mono text-xs"><Cell r={r} field="pvc_number" type="text" reload={load} setMsg={setMsg} /></td>
               <td className="px-3 py-2">{r.local_governments?.name}</td><td className="px-3 py-2">{r.wards?.name}</td><td className="px-3 py-2">{r.polling_units?.name}</td>
               <td className="px-3 py-2 font-mono text-xs">{r.delimitation_code}</td>
               <td className="px-3 py-2"><Cell r={r} field="date_of_birth" type="date" reload={load} setMsg={setMsg} /></td>
@@ -186,7 +194,7 @@ export default function Sheet({ admin = false, quota }: { admin?: boolean; quota
         <span>{total} records</span>
         <div className="flex items-center gap-2"><button className="btn-ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page + 1} of {pages}</span><button className="btn-ghost" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Next</button></div>
       </div>
-      {form && <RecordForm initial={form.id ? form : undefined} onClose={() => setForm(null)} onSaved={load} />}
+      {form && <RecordForm initial={form.id ? form : undefined} sponsorId={sponsorId} onClose={() => setForm(null)} onSaved={load} />}
     </div>
   )
 }
