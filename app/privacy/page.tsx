@@ -7,7 +7,6 @@ export default function Privacy() {
       <Header />
       <main className="mx-auto max-w-2xl space-y-3 px-4 py-8 text-sm leading-6 text-slate-700">
         <h1 className="text-2xl font-extrabold text-navy">Privacy notice</h1>
-        <p className="text-slate-500">APC Voter Engagement &amp; Vote Protection Project (VEEP 2027). Applies to Kebbi State.</p>
 
         <H>Who is responsible for your data</H>
         <p>The Directorate for Election Planning &amp; Monitoring (EPM), Kebbi State, decides why and how your data is used. This makes the Directorate the data controller under the Nigeria Data Protection Act 2023. Questions, requests and complaints go to the Directorate&apos;s office in Kebbi State, which handles data protection for this project.</p>
@@ -21,13 +20,13 @@ export default function Privacy() {
           <li>Date of birth (we only record adults aged 18 or over)</li>
           <li>A record that you agreed to this notice, and when and by whom your record was entered</li>
         </ul>
-        <p>We do not collect your phone number, address, photograph, how you voted, or how you intend to vote.</p>
+        <p>We do not collect your phone number, home address or photograph.</p>
 
         <H>Why we collect it</H>
-        <p>To plan voter engagement and vote protection for the 2027 elections. This means knowing how many supporters are registered at each polling unit, ward and LGA, so that agents and resources can be placed where they are needed. We do not use your data for advertising, we do not sell it, and we do not try to work out your voting choices.</p>
+        <p>For the Directorate&apos;s planning and community engagement work. We use it to keep an accurate record of people by location, such as LGA, ward and polling unit, and to plan activities from those figures. We do not use your data for advertising and we do not sell it.</p>
 
         <H>Our legal basis</H>
-        <p>Your consent. Information that shows political support can be treated as sensitive personal data, so we only record it when you have freely agreed after seeing this notice. Agreeing is voluntary and you lose nothing by saying no.</p>
+        <p>Your consent. We only record your details when you have freely agreed after seeing this notice. Agreeing is voluntary and you lose nothing by saying no.</p>
 
         <H>How your record is entered</H>
         <p>Sponsors do not type their own data. A small team of EPM operators enters records on behalf of each sponsor. Each operator has a personal login, can only open the sponsors assigned to them, and is bound by a written confidentiality agreement.</p>
@@ -47,7 +46,7 @@ export default function Privacy() {
         <p>Our hosting and database providers run secure data centres that may be outside Nigeria. We use only providers that protect data to a standard comparable to Nigerian law, and we do not send your data to anyone for their own use.</p>
 
         <H>How long we keep it</H>
-        <p>Until the 2027 election cycle has finished, including any petitions. We then delete or fully anonymise records within 12 months after the last election in the cycle is concluded. Records you ask us to delete are removed sooner, as described below.</p>
+        <p>Only for as long as the project needs it. When the project ends, we delete or fully anonymise records within 12 months. Records you ask us to delete are removed sooner, as described below.</p>
 
         <H>Your rights</H>
         <p>You can ask us at any time to:</p>
