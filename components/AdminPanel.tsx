@@ -93,10 +93,10 @@ export default function AdminPanel() {
         <div className="mt-2 flex gap-2"><button className="btn-primary" onClick={() => navigator.clipboard.writeText(cred.email ? `Email: ${cred.email}\nPassword: ${cred.password}` : cred.password)}>Copy</button><button className="btn-ghost" onClick={() => setCred(null)}>Done</button></div></div>}
 
       {tab === 'sponsors' && <>
-        <div className="card flex flex-wrap items-end gap-2 p-4 text-sm">
-          <label>Sponsor name<input className="input mt-1" value={nSp.name} onChange={e => setNSp({ ...nSp, name: e.target.value })} /></label>
-          <label>Position<select className="input mt-1" value={nSp.category_id} onChange={e => setNSp({ ...nSp, category_id: e.target.value })}><option value="">Select</option>{cats.map(c => <option key={c.id} value={c.id}>{c.name} ({c.quota})</option>)}</select></label>
-          <label>Operator<select className="input mt-1" value={nSp.operator_id} onChange={e => setNSp({ ...nSp, operator_id: e.target.value })}><option value="">Not assigned</option>{ops.filter(o => o.status === 'active').map(o => <option key={o.id} value={o.id}>{o.full_name}</option>)}</select></label>
+        <div className="card grid gap-3 p-4 text-sm sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
+          <label className="block"><span className="mb-1 block font-medium">Sponsor name</span><input className="input" value={nSp.name} onChange={e => setNSp({ ...nSp, name: e.target.value })} /></label>
+          <label className="block"><span className="mb-1 block font-medium">Position</span><select className="input" value={nSp.category_id} onChange={e => setNSp({ ...nSp, category_id: e.target.value })}><option value="">Select</option>{cats.map(c => <option key={c.id} value={c.id}>{c.name} ({c.quota})</option>)}</select></label>
+          <label className="block"><span className="mb-1 block font-medium">Operator (optional)</span><select className="input" value={nSp.operator_id} onChange={e => setNSp({ ...nSp, operator_id: e.target.value })}><option value="">Not assigned</option>{ops.filter(o => o.status === 'active').map(o => <option key={o.id} value={o.id}>{o.full_name}</option>)}</select></label>
           <button className="btn-green" onClick={() => act(() => post('/api/admin/sponsors', { action: 'create', name: nSp.name, category_id: nSp.category_id, operator_id: nSp.operator_id || undefined }), () => setNSp({ name: '', category_id: '', operator_id: '' }))}>Add sponsor</button>
         </div>
         <Sponsors admin operators={ops} cats={cats} refreshKey={key} onChanged={refresh} /></>}
@@ -104,15 +104,15 @@ export default function AdminPanel() {
       {tab === 'operators' && <>
         <div className="card space-y-3 p-4 text-sm">
           <p className="font-semibold text-navy">New operator account</p>
-          <div className="flex flex-wrap items-end gap-2">
-            <label>Name<input className="input mt-1" value={nOp.name} onChange={e => setNOp({ ...nOp, name: e.target.value })} /></label>
-            <label>Email<input className="input mt-1" type="email" value={nOp.email} onChange={e => setNOp({ ...nOp, email: e.target.value })} /></label>
-            <label className="flex items-center gap-2 pb-2"><input type="checkbox" checked={nOp.see_all} onChange={e => setNOp({ ...nOp, see_all: e.target.checked })} />Can see all sponsors</label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block"><span className="mb-1 block font-medium">Operator's full name</span><input className="input" placeholder="e.g. Aisha Bello" value={nOp.name} onChange={e => setNOp({ ...nOp, name: e.target.value })} /></label>
+            <label className="block"><span className="mb-1 block font-medium">Operator's email</span><input className="input" type="email" placeholder="name@example.com" value={nOp.email} onChange={e => setNOp({ ...nOp, email: e.target.value })} /></label>
           </div>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={nOp.see_all} onChange={e => setNOp({ ...nOp, see_all: e.target.checked })} />Can see all sponsors (skips the sponsor list below)</label>
           {!nOp.see_all && <div><p className="mb-1 font-medium">Sponsors this person will enter data for</p><SponsorPicker value={picked} onChange={setPicked} /></div>}
           <div className="flex flex-wrap gap-2">
             <button className="btn-green" onClick={() => act(() => post('/api/admin/operators', { action: 'create', name: nOp.name, email: nOp.email, see_all: nOp.see_all, sponsor_ids: nOp.see_all ? [] : picked.map(p => p.id) }), j => { setCred({ who: nOp.name, email: j.email, password: j.password }); setNOp({ name: '', email: '', see_all: false }); setPicked([]) })}>Create operator</button>
-            <button className="btn-ghost" onClick={() => confirm('Share every sponsor that has nobody yet evenly between the active operators?') && act(() => post('/api/admin/operators', { action: 'auto_assign' }), j => setMsg(`${j.count} sponsors assigned`))}>Spread sponsors with nobody evenly</button>
+            <button className="btn-ghost" onClick={() => confirm('Give every sponsor that has no operator yet to one of the active operators, sharing them out evenly? Sponsors that already have an operator are not touched.') && act(() => post('/api/admin/operators', { action: 'auto_assign' }), j => setMsg(`${j.count} sponsors assigned`))}>Auto-assign sponsors with no operator</button>
           </div>
         </div>
         <div className="card overflow-hidden overflow-x-auto"><table className="w-full min-w-[800px] text-sm"><thead className="bg-green-50"><tr className="text-left text-xs font-bold uppercase text-navy"><th className="p-3">Operator</th><th>Email</th><th>Sponsors</th><th>Sees all</th><th>Status</th><th></th></tr></thead>
