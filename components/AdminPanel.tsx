@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import Sheet from './Sheet'
 import Sponsors from './Sponsors'
+import SponsorPicker, { type Picked } from './SponsorPicker'
 const sb = supabaseBrowser()
 
 async function post(url: string, body: any) {
@@ -64,7 +65,7 @@ export default function AdminPanel() {
   const [ops, setOps] = useState<any[]>([]); const [cats, setCats] = useState<any[]>([]); const [audit, setAudit] = useState<any[]>([])
   const [tot, setTot] = useState<any>({}); const [stats, setStats] = useState<any>({}); const [msg, setMsg] = useState(''); const [key, setKey] = useState(0)
   const [cred, setCred] = useState<{ who: string; email?: string; password: string } | null>(null)
-  const [nOp, setNOp] = useState({ name: '', email: '', see_all: false }); const [nSp, setNSp] = useState({ name: '', category_id: '', operator_id: '' })
+  const [nOp, setNOp] = useState({ name: '', email: '', see_all: false }); const [picked, setPicked] = useState<Picked[]>([]); const [nSp, setNSp] = useState({ name: '', category_id: '', operator_id: '' })
   const load = useCallback(async () => {
     const [t, s, c, a] = await Promise.all([sb.rpc('sponsor_totals'), sb.rpc('scope_stats'), sb.from('sponsor_categories').select('id,name,quota').order('sort'), sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100)])
     setTot(t.data || {}); setStats(s.data || {}); setCats(c.data || []); setAudit(a.data || [])
@@ -101,12 +102,18 @@ export default function AdminPanel() {
         <Sponsors admin operators={ops} cats={cats} refreshKey={key} onChanged={refresh} /></>}
 
       {tab === 'operators' && <>
-        <div className="card flex flex-wrap items-end gap-2 p-4 text-sm">
-          <label>Name<input className="input mt-1" value={nOp.name} onChange={e => setNOp({ ...nOp, name: e.target.value })} /></label>
-          <label>Email<input className="input mt-1" type="email" value={nOp.email} onChange={e => setNOp({ ...nOp, email: e.target.value })} /></label>
-          <label className="flex items-center gap-2 pb-2"><input type="checkbox" checked={nOp.see_all} onChange={e => setNOp({ ...nOp, see_all: e.target.checked })} />Can see all sponsors</label>
-          <button className="btn-green" onClick={() => act(() => post('/api/admin/operators', { action: 'create', name: nOp.name, email: nOp.email, see_all: nOp.see_all }), j => { setCred({ who: nOp.name, email: j.email, password: j.password }); setNOp({ name: '', email: '', see_all: false }) })}>Create operator</button>
-          <button className="btn-ghost" onClick={() => confirm('Share every unassigned sponsor evenly between the active operators?') && act(() => post('/api/admin/operators', { action: 'auto_assign' }), j => setMsg(`${j.count} sponsors assigned`))}>Spread unassigned sponsors evenly</button>
+        <div className="card space-y-3 p-4 text-sm">
+          <p className="font-semibold text-navy">New operator account</p>
+          <div className="flex flex-wrap items-end gap-2">
+            <label>Name<input className="input mt-1" value={nOp.name} onChange={e => setNOp({ ...nOp, name: e.target.value })} /></label>
+            <label>Email<input className="input mt-1" type="email" value={nOp.email} onChange={e => setNOp({ ...nOp, email: e.target.value })} /></label>
+            <label className="flex items-center gap-2 pb-2"><input type="checkbox" checked={nOp.see_all} onChange={e => setNOp({ ...nOp, see_all: e.target.checked })} />Can see all sponsors</label>
+          </div>
+          {!nOp.see_all && <div><p className="mb-1 font-medium">Sponsors this person will enter data for</p><SponsorPicker value={picked} onChange={setPicked} /></div>}
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-green" onClick={() => act(() => post('/api/admin/operators', { action: 'create', name: nOp.name, email: nOp.email, see_all: nOp.see_all, sponsor_ids: nOp.see_all ? [] : picked.map(p => p.id) }), j => { setCred({ who: nOp.name, email: j.email, password: j.password }); setNOp({ name: '', email: '', see_all: false }); setPicked([]) })}>Create operator</button>
+            <button className="btn-ghost" onClick={() => confirm('Share every sponsor that has nobody yet evenly between the active operators?') && act(() => post('/api/admin/operators', { action: 'auto_assign' }), j => setMsg(`${j.count} sponsors assigned`))}>Spread sponsors with nobody evenly</button>
+          </div>
         </div>
         <div className="card overflow-hidden overflow-x-auto"><table className="w-full min-w-[800px] text-sm"><thead className="bg-green-50"><tr className="text-left text-xs font-bold uppercase text-navy"><th className="p-3">Operator</th><th>Email</th><th>Sponsors</th><th>Sees all</th><th>Status</th><th></th></tr></thead>
           <tbody>{ops.map(o => <tr key={o.id} className="border-t border-slate-100">

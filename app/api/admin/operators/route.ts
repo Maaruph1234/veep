@@ -5,6 +5,24 @@ import { adminUser } from '@/lib/adminUser'
 
 const bad = (m: string, s = 400) => NextResponse.json({ error: m }, { status: s })
 const newPassword = () => randomBytes(9).toString('base64url') + '#7a'
+const MAX = 3
+const chunk = <T,>(a: T[], n: number) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n))
+
+// Sponsors that already have 3 other operators (so adding this operator would be a 4th).
+async function fullSponsors(db: any, ids: string[], opId?: string): Promise<string[]> {
+  const full: string[] = []
+  for (const part of chunk(ids, 150)) {
+    const { data } = await db.from('operator_sponsors').select('sponsor_id,operator_id').in('sponsor_id', part)
+    const by = new Map<string, string[]>()
+    for (const r of data || []) by.set(r.sponsor_id, [...(by.get(r.sponsor_id) || []), r.operator_id])
+    for (const [sid, ops] of by) if (!(opId && ops.includes(opId)) && ops.length >= MAX) full.push(sid)
+  }
+  if (!full.length) return []
+  const { data } = await db.from('sponsors').select('sponsor_name').in('id', full.slice(0, 150))
+  return (data || []).map((x: any) => x.sponsor_name)
+}
+const fullMsg = (names: string[]) => `Only ${MAX} people can enter data per sponsor. Already full: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`
+const addRows = (ids: string[], op: string) => ids.map(sponsor_id => ({ sponsor_id, operator_id: op }))
 
 async function handle(req: Request) {
   const admin = await adminUser()
@@ -34,17 +52,28 @@ async function handle(req: Request) {
     const email = String(b.email || '').trim().toLowerCase()
     if (name.length < 2 || name.length > 120) return bad('Enter the operator name')
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return bad('Enter a valid email')
+    const picked: string[] = [...new Set<string>(Array.isArray(b.sponsor_ids) ? b.sponsor_ids.map(String) : [])].slice(0, 1000)
+    if (picked.length) {
+      const full = await fullSponsors(db, picked)
+      if (full.length) return bad(fullMsg(full))
+    }
     const pw = newPassword()
     const { data: u, error } = await db.auth.admin.createUser({ email, password: pw, email_confirm: true })
     if (error || !u.user) return bad('Could not create the account: ' + (error?.message || 'no user returned'), 500)
     const r = await db.from('profiles').insert({ id: u.user.id, full_name: name, role: 'operator', see_all: !!b.see_all })
     if (r.error) { await db.auth.admin.deleteUser(u.user.id); return bad('Could not save: ' + r.error.message, 500) }
-    await log('create_operator', u.user.id)
-    return NextResponse.json({ ok: true, id: u.user.id, email, password: pw })   // password shown once
+    if (picked.length) {
+      for (const part of chunk(picked, 500)) {
+        const a = await db.from('operator_sponsors').upsert(addRows(part, u.user.id), { onConflict: 'sponsor_id,operator_id', ignoreDuplicates: true })
+        if (a.error) { await db.from('profiles').delete().eq('id', u.user.id); await db.auth.admin.deleteUser(u.user.id); return bad(/Only 3/.test(a.error.message) ? 'Only 3 people can enter data per sponsor' : a.error.message, 400) }
+      }
+    }
+    await log('create_operator', u.user.id, { sponsors: picked.length })
+    return NextResponse.json({ ok: true, id: u.user.id, email, password: pw, assigned: picked.length })   // password shown once
   }
 
   const op = await getOp(b.operator_id)
-  const needOp = ['update', 'reset_password', 'reset_mfa', 'assign', 'assign_all_unassigned'].includes(b.action)
+  const needOp = ['update', 'reset_password', 'reset_mfa', 'assign', 'unassign', 'assign_all_unassigned'].includes(b.action)
   if (needOp && !op) return bad('Operator not found', 404)
 
   if (b.action === 'update') {
@@ -72,19 +101,21 @@ async function handle(req: Request) {
     return NextResponse.json({ ok: true })
   }
   if (b.action === 'assign') {
-    const ids: string[] = (Array.isArray(b.sponsor_ids) ? b.sponsor_ids : []).slice(0, 1000)
+    const ids: string[] = [...new Set<string>((Array.isArray(b.sponsor_ids) ? b.sponsor_ids : []).map(String))].slice(0, 1000)
     if (!ids.length) return bad('Select sponsors first')
-    const { error } = await db.from('operator_sponsors').upsert(ids.map(sponsor_id => ({ sponsor_id, operator_id: op!.id, assigned_at: new Date().toISOString() })), { onConflict: 'sponsor_id' })
-    if (error) return bad(error.message, 500)
+    const full = await fullSponsors(db, ids, op!.id)
+    if (full.length) return bad(fullMsg(full))
+    const { error } = await db.from('operator_sponsors').upsert(addRows(ids, op!.id), { onConflict: 'sponsor_id,operator_id', ignoreDuplicates: true })
+    if (error) return bad(/Only 3/.test(error.message) ? 'Only 3 people can enter data per sponsor' : error.message, 500)
     await log('assign_sponsors', op!.id, { count: ids.length })
     return NextResponse.json({ ok: true, count: ids.length })
   }
   if (b.action === 'unassign') {
     const ids: string[] = (Array.isArray(b.sponsor_ids) ? b.sponsor_ids : []).slice(0, 1000)
     if (!ids.length) return bad('Select sponsors first')
-    const { error } = await db.from('operator_sponsors').delete().in('sponsor_id', ids)
+    const { error } = await db.from('operator_sponsors').delete().eq('operator_id', op!.id).in('sponsor_id', ids)
     if (error) return bad(error.message, 500)
-    await log('unassign_sponsors', null, { count: ids.length })
+    await log('unassign_sponsors', op!.id, { count: ids.length })
     return NextResponse.json({ ok: true, count: ids.length })
   }
   // Spread every unassigned sponsor evenly across the active operators (or give them all to one).
@@ -107,7 +138,7 @@ async function handle(req: Request) {
     }
     const rows = todo.map((sponsor_id, i) => ({ sponsor_id, operator_id: ops[i % ops.length].id }))
     for (let i = 0; i < rows.length; i += 500) {
-      const { error } = await db.from('operator_sponsors').upsert(rows.slice(i, i + 500), { onConflict: 'sponsor_id' })
+      const { error } = await db.from('operator_sponsors').upsert(rows.slice(i, i + 500), { onConflict: 'sponsor_id,operator_id', ignoreDuplicates: true })
       if (error) return bad(error.message, 500)
     }
     await log(b.action, null, { count: rows.length, operators: ops.length })

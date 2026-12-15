@@ -49,8 +49,8 @@ export default function Sponsors({ admin = false, operators = [], cats = [], ref
           <select className="input max-w-[14rem]" value={target} onChange={e => setTarget(e.target.value)}>
             <option value="">Choose operator</option>{operators.filter(o => o.status === 'active').map(o => <option key={o.id} value={o.id}>{o.full_name}</option>)}
           </select>
-          <button className="btn-green" disabled={!target} onClick={() => run(() => post('/api/admin/operators', { action: 'assign', operator_id: target, sponsor_ids: [...sel] }))}>Assign</button>
-          <button className="btn-ghost" onClick={() => run(() => post('/api/admin/operators', { action: 'unassign', sponsor_ids: [...sel] }))}>Unassign</button>
+          <button className="btn-green" disabled={!target} onClick={() => run(() => post('/api/admin/operators', { action: 'assign', operator_id: target, sponsor_ids: [...sel] }))}>Add to operator</button>
+          <button className="btn-ghost" disabled={!target} onClick={() => run(() => post('/api/admin/operators', { action: 'unassign', operator_id: target, sponsor_ids: [...sel] }))}>Remove from operator</button>
           <button className="btn-ghost" onClick={() => setSel(new Set())}>Clear</button>
         </div>
       )}
@@ -71,7 +71,7 @@ export default function Sponsors({ admin = false, operators = [], cats = [], ref
                   <span className={done ? 'font-bold text-green-700' : ''}>{s.record_count}{s.quota ? ` / ${s.quota}` : ''}</span>
                   {s.quota ? <span className="ml-2 inline-block h-2 w-16 overflow-hidden rounded-full bg-slate-200 align-middle"><span className="block h-full bg-green-600" style={{ width: `${Math.min(100, (s.record_count / s.quota) * 100)}%` }} /></span> : null}
                 </td>
-                {admin && <td className="px-3 py-2">{s.operator_name || <span className="text-slate-400">None</span>}</td>}
+                {admin && <td className="px-3 py-2">{s.operator_names ? <span title={s.operator_names}>{s.operator_names} <span className="text-xs text-slate-400">({s.operator_count}/3)</span></span> : <span className="text-slate-400">None</span>}</td>}
                 <td className="px-3 py-2">{s.status}</td>
                 <td className="space-x-3 whitespace-nowrap px-3 py-2 text-right">
                   <a className="font-semibold text-green-700 underline" href={`/staff/sponsor/${s.id}`}>{done ? 'View' : 'Enter voters'}</a>

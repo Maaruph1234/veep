@@ -18,7 +18,7 @@ async function handle(req: Request) {
 
   async function assign(operatorId: string, ids: string[]) {
     if (!operatorId || !ids.length) return
-    await db.from('operator_sponsors').upsert(ids.map(sponsor_id => ({ sponsor_id, operator_id: operatorId, assigned_at: new Date().toISOString() })), { onConflict: 'sponsor_id' })
+    await db.from('operator_sponsors').upsert(ids.map(sponsor_id => ({ sponsor_id, operator_id: operatorId })), { onConflict: 'sponsor_id,operator_id', ignoreDuplicates: true })
   }
   async function checkOperator(id: any) {
     if (!id) return null
