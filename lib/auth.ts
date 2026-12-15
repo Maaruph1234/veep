@@ -10,6 +10,7 @@ export async function requireRole(roles: Role | Role[]) {
   if (!user) redirect(home)
   const { data: p } = await sb.from('profiles').select('full_name, role, status, see_all').eq('id', user.id).maybeSingle()
   if (!p || !list.includes(p.role as Role) || p.status !== 'active') { await sb.auth.signOut(); redirect(home) }
+  if ((user.app_metadata as any)?.must_change_password) redirect('/staff/password')
   if (process.env.REQUIRE_MFA === 'true') {
     const { data: a } = await sb.auth.mfa.getAuthenticatorAssuranceLevel()
     if (a?.currentLevel !== 'aal2') redirect('/staff/mfa')

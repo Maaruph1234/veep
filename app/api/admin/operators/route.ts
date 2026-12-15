@@ -58,7 +58,7 @@ async function handle(req: Request) {
       if (full.length) return bad(fullMsg(full))
     }
     const pw = newPassword()
-    const { data: u, error } = await db.auth.admin.createUser({ email, password: pw, email_confirm: true })
+    const { data: u, error } = await db.auth.admin.createUser({ email, password: pw, email_confirm: true, app_metadata: { must_change_password: true } })
     if (error || !u.user) return bad('Could not create the account: ' + (error?.message || 'no user returned'), 500)
     const r = await db.from('profiles').insert({ id: u.user.id, full_name: name, role: 'operator', see_all: !!b.see_all })
     if (r.error) { await db.auth.admin.deleteUser(u.user.id); return bad('Could not save: ' + r.error.message, 500) }
@@ -89,7 +89,7 @@ async function handle(req: Request) {
   }
   if (b.action === 'reset_password') {
     const pw = newPassword()
-    const { error } = await db.auth.admin.updateUserById(op!.id, { password: pw })
+    const { error } = await db.auth.admin.updateUserById(op!.id, { password: pw, app_metadata: { must_change_password: true } })
     if (error) return bad(error.message, 500)
     await log('reset_operator_password', op!.id)
     return NextResponse.json({ ok: true, password: pw })
