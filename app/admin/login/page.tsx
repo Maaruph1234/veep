@@ -7,7 +7,10 @@ export default function AdminLogin() {
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setErr('')
     const sb = supabaseBrowser()
-    const { data, error } = await sb.auth.signInWithPassword({ email, password: pw })
+    let res: any
+    try { res = await sb.auth.signInWithPassword({ email, password: pw }) } catch { return setErr('The system is temporarily unavailable. Please try again in a few minutes.') }
+    const { data, error } = res
+    if (error && (error.status === 0 || error.status >= 500 || /fetch|network|timeout|unavailable/i.test(error.message + error.name))) return setErr('The system is temporarily unavailable. Please try again in a few minutes.')
     if (error || !data.user) return setErr('Invalid credentials')
     const { data: p } = await sb.from('profiles').select('role,status').eq('id', data.user.id).maybeSingle()
     if (p?.role !== 'admin' || p.status !== 'active') { await sb.auth.signOut(); return setErr('Invalid credentials') }

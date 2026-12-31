@@ -7,7 +7,10 @@ export default function Login() {
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setErr('')
     const sb = supabaseBrowser()
-    const { data, error } = await sb.auth.signInWithPassword({ email: email.trim(), password: pw })
+    let res: any
+    try { res = await sb.auth.signInWithPassword({ email: email.trim(), password: pw }) } catch { setErr('The system is temporarily unavailable. Please try again in a few minutes.'); setBusy(false); return }
+    const { data, error } = res
+    if (error && (error.status === 0 || error.status >= 500 || /fetch|network|timeout|unavailable/i.test(error.message + error.name))) { setErr('The system is temporarily unavailable. Please try again in a few minutes.'); setBusy(false); return }
     if (error || !data.user) { setErr('Invalid email or password'); setBusy(false); return }
     const { data: p } = await sb.from('profiles').select('role,status').eq('id', data.user.id).maybeSingle()
     if (!p || p.status !== 'active' || !['operator', 'admin'].includes(p.role)) { await sb.auth.signOut(); setErr('Invalid email or password'); setBusy(false); return }
