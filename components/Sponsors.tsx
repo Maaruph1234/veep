@@ -43,19 +43,13 @@ export default function Sponsors({ admin = false, operators = [], cats = [], ref
         <input className="input max-w-xs" placeholder="Search sponsor name" value={q} onChange={e => { setPage(0); setQ(e.target.value) }} />
         <select className="input max-w-[14rem]" value={filter} onChange={e => { setPage(0); setFilter(e.target.value) }}>
           <option value="all">All sponsors</option>
-          {admin && <option value="unassigned">Not assigned</option>}
-          {admin && operators.map(o => <option key={o.id} value={o.id}>{o.full_name}</option>)}
+          {admin && operators.map(o => <option key={o.id} value={o.id}>Entered by {o.full_name}</option>)}
         </select>
         <span className="text-sm text-slate-500">{total} sponsors</span>
       </div>
       {admin && sel.size > 0 && (
         <div className="card flex flex-wrap items-center gap-2 border-green-600 bg-green-50 p-3 text-sm">
           <b>{sel.size} selected</b>
-          <select className="input max-w-[14rem]" value={target} onChange={e => setTarget(e.target.value)}>
-            <option value="">Choose operator</option>{operators.filter(o => o.status === 'active').map(o => <option key={o.id} value={o.id}>{o.full_name}</option>)}
-          </select>
-          <button className="btn-green" disabled={!target} onClick={() => run(() => post('/api/admin/operators', { action: 'assign', operator_id: target, sponsor_ids: [...sel] }))}>Add to operator</button>
-          <button className="btn-ghost" disabled={!target} onClick={() => run(() => post('/api/admin/operators', { action: 'unassign', operator_id: target, sponsor_ids: [...sel] }))}>Remove from operator</button>
           <button className="btn-red" onClick={() => remove([...sel])}>Delete selected</button>
           <button className="btn-ghost" onClick={() => setSel(new Set())}>Clear</button>
         </div>

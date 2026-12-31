@@ -48,7 +48,13 @@ export function Header({ who, logoutUrl = '/', dark = false }: { who?: string; l
           <div className="flex shrink-0 items-center gap-3 text-sm">
             <span className="hidden rounded-full bg-green-50 px-4 py-2 font-semibold text-navy sm:inline">{who}</span>
             <button className="btn-green"
-              onClick={async () => { await fetch('/api/logout', { method: 'POST' }); location.href = logoutUrl }}>Log out</button>
+              onClick={async () => {
+                try {
+                  const waiting = Object.keys(localStorage).some(k => k.startsWith('veep_outbox_') && JSON.parse(localStorage.getItem(k) || '[]').length > 0)
+                  if (waiting && !confirm('Some rows have not uploaded yet. If you log out now they stay on this device and upload the next time you sign in on it. Log out anyway?')) return
+                  localStorage.removeItem('veep_sponsors_v1'); await caches.delete('veep-pages-v1')
+                } catch {}
+                await fetch('/api/logout', { method: 'POST' }); location.href = logoutUrl }}>Log out</button>
           </div>
         )}
       </div>

@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import Sheet from './Sheet'
 import Sponsors from './Sponsors'
-import SponsorPicker, { type Picked } from './SponsorPicker'
 const sb = supabaseBrowser()
 
 async function post(url: string, body: any) {
@@ -37,7 +36,7 @@ function ImportBox({ cats, operators, onDone }: { cats: any[]; operators: any[];
     setBusy(true); setErr(''); const tot = { added: 0, skipped: 0, errors: [] as string[] }
     try {
       for (let i = 0; i < rows.length; i += 500) {
-        const j = await post('/api/admin/sponsors', { action: 'import', rows: rows.slice(i, i + 500), operator_id: op || undefined })
+        const j = await post('/api/admin/sponsors', { action: 'import', rows: rows.slice(i, i + 500) })
         tot.added += j.added; tot.skipped += j.skipped; tot.errors.push(...(j.errors || []).map((e: string) => e.replace(/Row (\d+)/, (_: string, n: string) => `Row ${+n + i}`)))
       }
       setRes(tot); setRows([]); onDone()
@@ -51,7 +50,6 @@ function ImportBox({ cats, operators, onDone }: { cats: any[]; operators: any[];
       <input type="file" accept=".csv,.xlsx,.xls" onChange={e => pick(e.target.files?.[0])} />
       {rows.length > 0 && <div className="space-y-2">
         <p><b>{file}</b>: {rows.length} rows read. {bad.length > 0 && <span className="text-apcred">{bad.length} rows have a position that is not recognised and will be skipped (first: &quot;{bad[0].position}&quot;).</span>}</p>
-        <label className="block">Assign all of them to an operator (optional)<select className="input mt-1 max-w-xs" value={op} onChange={e => setOp(e.target.value)}><option value="">Leave unassigned</option>{operators.filter(o => o.status === 'active').map(o => <option key={o.id} value={o.id}>{o.full_name}</option>)}</select></label>
         <button className="btn-green" disabled={busy} onClick={go}>{busy ? 'Importing...' : `Import ${rows.length - bad.length} sponsors`}</button></div>}
       {err && <p className="text-apcred">{err}</p>}
       {res && <div className="rounded-xl bg-green-50 p-3"><p><b>{res.added}</b> added, <b>{res.skipped}</b> skipped as duplicates, <b>{res.errors.length}</b> with problems.</p>
@@ -65,7 +63,7 @@ export default function AdminPanel() {
   const [ops, setOps] = useState<any[]>([]); const [cats, setCats] = useState<any[]>([]); const [audit, setAudit] = useState<any[]>([])
   const [tot, setTot] = useState<any>({}); const [stats, setStats] = useState<any>({}); const [msg, setMsg] = useState(''); const [key, setKey] = useState(0)
   const [copied, setCopied] = useState(false); const [cred, setCred] = useState<{ who: string; email?: string; password: string } | null>(null)
-  const [nOp, setNOp] = useState({ name: '', email: '', see_all: false }); const [picked, setPicked] = useState<Picked[]>([]); const [nSp, setNSp] = useState({ name: '', category_id: '', operator_id: '' })
+  const [nOp, setNOp] = useState({ name: '', email: '', see_all: false }); const [nSp, setNSp] = useState({ name: '', category_id: '' })
   const load = useCallback(async () => {
     const [t, s, c, a] = await Promise.all([sb.rpc('sponsor_totals'), sb.rpc('scope_stats'), sb.from('sponsor_categories').select('id,name,quota').order('sort'), sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100)])
     setTot(t.data || {}); setStats(s.data || {}); setCats(c.data || []); setAudit(a.data || [])
@@ -96,8 +94,7 @@ export default function AdminPanel() {
         <div className="card grid gap-3 p-4 text-sm sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
           <label className="block"><span className="mb-1 block font-medium">Sponsor name</span><input className="input" value={nSp.name} onChange={e => setNSp({ ...nSp, name: e.target.value })} /></label>
           <label className="block"><span className="mb-1 block font-medium">Position</span><select className="input" value={nSp.category_id} onChange={e => setNSp({ ...nSp, category_id: e.target.value })}><option value="">Select</option>{cats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-          <label className="block"><span className="mb-1 block font-medium">Operator (optional)</span><select className="input" value={nSp.operator_id} onChange={e => setNSp({ ...nSp, operator_id: e.target.value })}><option value="">Not assigned</option>{ops.filter(o => o.status === 'active').map(o => <option key={o.id} value={o.id}>{o.full_name}</option>)}</select></label>
-          <button className="btn-green" onClick={() => act(() => post('/api/admin/sponsors', { action: 'create', name: nSp.name, category_id: nSp.category_id, operator_id: nSp.operator_id || undefined }), () => setNSp({ name: '', category_id: '', operator_id: '' }))}>Add sponsor</button>
+          <button className="btn-green" onClick={() => act(() => post('/api/admin/sponsors', { action: 'create', name: nSp.name, category_id: nSp.category_id }), () => setNSp({ name: '', category_id: '' }))}>Add sponsor</button>
         </div>
         <Sponsors admin operators={ops} cats={cats} refreshKey={key} onChanged={refresh} /></>}
 
@@ -108,11 +105,9 @@ export default function AdminPanel() {
             <label className="block"><span className="mb-1 block font-medium">Operator's full name</span><input className="input" placeholder="e.g. Aisha Bello" value={nOp.name} onChange={e => setNOp({ ...nOp, name: e.target.value })} /></label>
             <label className="block"><span className="mb-1 block font-medium">Operator's email</span><input className="input" type="email" placeholder="name@example.com" value={nOp.email} onChange={e => setNOp({ ...nOp, email: e.target.value })} /></label>
           </div>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={nOp.see_all} onChange={e => setNOp({ ...nOp, see_all: e.target.checked })} />Can see all sponsors (skips the sponsor list below)</label>
-          {!nOp.see_all && <div><p className="mb-1 font-medium">Sponsors this person will enter data for</p><SponsorPicker value={picked} onChange={setPicked} /></div>}
+          <label className="flex items-center gap-2"><input type="checkbox" checked={nOp.see_all} onChange={e => setNOp({ ...nOp, see_all: e.target.checked })} />Can see all sponsors</label>
           <div className="flex flex-wrap gap-2">
-            <button className="btn-green" onClick={() => act(() => post('/api/admin/operators', { action: 'create', name: nOp.name, email: nOp.email, see_all: nOp.see_all, sponsor_ids: nOp.see_all ? [] : picked.map(p => p.id) }), j => { setCred({ who: nOp.name, email: j.email, password: j.password }); setNOp({ name: '', email: '', see_all: false }); setPicked([]) })}>Create operator</button>
-            <button className="btn-ghost" onClick={() => confirm('Give every sponsor that has no operator yet to one of the active operators, sharing them out evenly? Sponsors that already have an operator are not touched.') && act(() => post('/api/admin/operators', { action: 'auto_assign' }), j => setMsg(`${j.count} sponsors assigned`))}>Auto-assign sponsors with no operator</button>
+            <button className="btn-green" onClick={() => act(() => post('/api/admin/operators', { action: 'create', name: nOp.name, email: nOp.email, see_all: nOp.see_all }), j => { setCred({ who: nOp.name, email: j.email, password: j.password }); setNOp({ name: '', email: '', see_all: false }) })}>Create operator</button>
           </div>
         </div>
         <div className="card overflow-hidden overflow-x-auto"><table className="w-full min-w-[800px] text-sm"><thead className="bg-green-50"><tr className="text-left text-xs font-bold uppercase text-navy"><th className="p-3">Operator</th><th>Email</th><th>Sponsors</th><th>Sees all</th><th>Status</th><th></th></tr></thead>

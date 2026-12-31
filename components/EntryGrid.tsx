@@ -1,14 +1,16 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import { useGeo } from '@/lib/geo'
+import { useMySponsors } from '@/lib/mySponsors'
+import { NEW, enqueue, mapErr, readBox, syncBox, type Item } from '@/lib/outbox'
 const sb = supabaseBrowser()
+export { NEW, mapErr }
 export const GENDERS = ['Male', 'Female', 'Prefer not to say']
 export const DIS = ['Person with Disability', 'Non-disabled', 'Prefer not to say']
-export const NEW = '__new__'
-export const mapErr = (m: string) => /supporter_pvc_uniq|duplicate key/i.test(m) ? 'This PVC number has already been recorded for another voter.' : m.replace(/^.*(This PVC number is already recorded under sponsor: .*)$/, '$1')
-type Row = { name: string; pvc: string; phone: string; lga: string; ward: string; pu: string; newWard: string; newPu: string; gender: string; dis: string; dob: string; err?: string }
-const blank = (): Row => ({ name: '', pvc: '', phone: '', lga: '', ward: '', pu: '', newWard: '', newPu: '', gender: '', dis: '', dob: '' })
+type Row = { k: string; sponsorText: string; sponsor: string; name: string; pvc: string; phone: string; lga: string; ward: string; pu: string; newWard: string; newPu: string; gender: string; dis: string; dob: string; err?: string; hint?: string }
+const uuid = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto) ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16) })
+const blank = (): Row => ({ k: uuid(), sponsorText: '', sponsor: '', name: '', pvc: '', phone: '', lga: '', ward: '', pu: '', newWard: '', newPu: '', gender: '', dis: '', dob: '' })
 const isEmpty = (r: Row) => !(r.name || r.pvc || r.phone || r.lga || r.ward || r.pu || r.gender || r.dis || r.dob)
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 export function parseDob(v: string): string {
@@ -19,22 +21,117 @@ export function parseDob(v: string): string {
 }
 export const okDob = (d: string) => { const t = new Date(d), m = new Date(); m.setFullYear(m.getFullYear() - 18); return !isNaN(+t) && t <= m && t.getFullYear() >= 1900 }
 
+// What is still missing, or wrong, on a row. A row saves by itself as soon as it is complete and correct.
+function check(r: Row, fixed: boolean) {
+  const missing: string[] = []
+  if (!fixed && !r.sponsor) missing.push('stakeholder')
+  if (r.name.trim().length < 2) missing.push('name')
+  if (!r.lga) missing.push('LGA')
+  if (!r.ward) missing.push('ward'); else if (r.ward === NEW && r.newWard.trim().length < 2) missing.push('ward name')
+  if (!r.pu) missing.push('polling unit'); else if (r.pu === NEW && r.newPu.trim().length < 2) missing.push('polling unit name')
+  if (!r.gender) missing.push('gender')
+  if (!r.dis) missing.push('status')
+  const dob = parseDob(r.dob) || r.dob
+  if (!dob) missing.push('date of birth')
+  const pvc = r.pvc.replace(/[\s-]/g, '').toUpperCase(); const phone = r.phone.replace(/[\s().-]/g, '')
+  let bad = ''
+  if (dob && !okDob(dob)) bad = 'Date of birth must be valid (18 or older). Use DD/MM/YYYY'
+  else if (pvc && !/^[A-Z0-9]{10,25}$/.test(pvc)) bad = 'PVC must be 10 to 25 letters and numbers'
+  else if (phone && !/^\+?[0-9]{10,15}$/.test(phone)) bad = 'Phone must be 10 to 15 digits'
+  return { missing, bad, pvc, phone, dob }
+}
+const toItem = (r: Row, fixedSponsor: string | undefined, c: ReturnType<typeof check>): Item => ({
+  id: r.k, sponsor: fixedSponsor || r.sponsor, name: r.name.trim(), pvc: c.pvc, phone: c.phone, lga: r.lga, ward: r.ward, newWard: r.newWard, pu: r.pu, newPu: r.newPu, gender: r.gender, dis: r.dis, dob: c.dob })
+const fromItem = (i: Item & { err?: string }, label: string): Row => ({ k: uuid(), sponsorText: label, sponsor: i.sponsor, name: i.name, pvc: i.pvc, phone: i.phone, lga: i.lga, ward: i.ward, pu: i.pu, newWard: i.newWard, newPu: i.newPu, gender: i.gender, dis: i.dis, dob: i.dob, err: i.err })
+
 export function useDrafts(sponsorId: string | undefined, enabled: boolean, onSaved: () => void) {
   const geo = useGeo()
+  const mine = useMySponsors(enabled && !sponsorId)
+  const fixed = !!sponsorId
   const [rows, setRows] = useState<Row[]>(() => Array.from({ length: 10 }, blank))
-  const [consent, setConsent] = useState(false); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState('')
-  const set = (i: number, patch: Partial<Row>) => setRows(rs => rs.map((r, k) => k === i ? { ...r, ...patch, err: undefined } : r))
+  const [uid, setUid] = useState(''); const [pending, setPending] = useState(0); const [online, setOnline] = useState(true); const [msg, setMsg] = useState('')
+  const rowsRef = useRef(rows); rowsRef.current = rows
+  const loaded = useRef(false)
+  const draftKey = `veep_drafts_${uid}_${sponsorId || 'all'}`
+
+  useEffect(() => { if (enabled) sb.auth.getSession().then(r => setUid(r.data.session?.user.id || '')) }, [enabled])
+  // Get back typing that was not saved yet (a refresh, a crash, a flat battery).
+  useEffect(() => {
+    if (!enabled || !uid || loaded.current) return; loaded.current = true
+    try { const raw: Row[] = JSON.parse(localStorage.getItem(draftKey) || '[]'); if (raw.length) setRows([...raw.map(r => ({ ...r, k: r.k || uuid() })), ...Array.from({ length: 5 }, blank)]) } catch {}
+    setPending(readBox(uid).length)
+  }, [enabled, uid, draftKey])
+  useEffect(() => {
+    if (!enabled || !uid || !loaded.current) return
+    const t = setTimeout(() => { try { const keep = rows.filter(r => !isEmpty(r)); if (keep.length) localStorage.setItem(draftKey, JSON.stringify(keep)); else localStorage.removeItem(draftKey) } catch {} }, 500)
+    return () => clearTimeout(t)
+  }, [rows, enabled, uid, draftKey])
+
+  async function sync() {
+    if (!uid) return
+    const r = await syncBox(uid)
+    setPending(readBox(uid).length)
+    if (r.sent) onSaved()
+    if (r.failed.length) {
+      const label = (id: string) => mine.sponsors.find(s => s.id === id)?.label || ''
+      setRows(rs => [...r.failed.map(f => fromItem(f, label(f.sponsor))), ...rs])
+      setMsg(`${r.failed.length} row${r.failed.length === 1 ? '' : 's'} could not be saved. They are back at the top in red.`)
+    }
+  }
+  const syncRef = useRef(sync); syncRef.current = sync
+  useEffect(() => {
+    if (!enabled || !uid) return
+    setOnline(navigator.onLine)
+    const up = () => { setOnline(true); syncRef.current() }; const down = () => setOnline(false)
+    window.addEventListener('online', up); window.addEventListener('offline', down)
+    const t = setInterval(() => { if (readBox(uid).length) syncRef.current() }, 20000)
+    syncRef.current()
+    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); clearInterval(t) }
+  }, [enabled, uid])
+
+  // Auto-save: a complete, correct row moves to this device's outbox and uploads straight away (or when back online).
+  useEffect(() => {
+    if (!enabled || !uid) return
+    const t = setTimeout(() => {
+      const cur = rowsRef.current; const items: Item[] = []; const done = new Set<string>(); const marks = new Map<string, { err?: string; hint?: string }>()
+      for (const r of cur) {
+        if (isEmpty(r)) continue
+        const c = check(r, fixed)
+        if (c.missing.length === 0 && !c.bad) { items.push(toItem(r, sponsorId, c)); done.add(r.k) }
+        else marks.set(r.k, c.missing.length === 0 ? { err: c.bad } : { hint: r.name.trim() ? `Needs: ${c.missing.join(', ')}` : undefined, err: c.bad || undefined })
+      }
+      if (items.length) { enqueue(uid, items); setPending(readBox(uid).length) }
+      const changed = cur.some(r => !isEmpty(r) && !done.has(r.k) && ((marks.get(r.k)?.err) !== r.err || (marks.get(r.k)?.hint) !== r.hint))
+      if (items.length || changed) setRows(rs => {
+        const next = rs.filter(r => !done.has(r.k)).map(r => marks.has(r.k) ? { ...r, ...marks.get(r.k)! } : { ...r, err: undefined, hint: undefined })
+        return [...next, ...Array.from({ length: Math.max(10 - next.length, 3) }, blank)]
+      })
+      if (items.length) { setMsg(navigator.onLine ? `${items.length} saved.` : `${items.length} saved on this device. They upload when you are back online.`); syncRef.current() }
+    }, 1500)
+    return () => clearTimeout(t)
+  }, [rows, enabled, uid, fixed, sponsorId])
+
+  const set = (i: number, patch: Partial<Row>) => setRows(rs => rs.map((r, k) => k === i ? { ...r, ...patch, err: undefined, hint: undefined } : r))
+  const pickSponsor = (i: number, text: string) => {
+    const m = mine.sponsors.find(x => x.label === text)
+    setRows(rs => rs.map((r, k) => {
+      if (k === i) return { ...r, sponsorText: text, sponsor: m ? m.id : '', err: undefined }
+      if (m && k > i && !r.sponsor && !r.sponsorText) return { ...r, sponsorText: text, sponsor: m.id }   // fill down
+      return r
+    }))
+  }
   const focusCell = (r: number, c: number) => (document.querySelector(`[data-dr="${r}"][data-dc="${c}"]`) as HTMLElement | null)?.focus()
   const onKey = (e: React.KeyboardEvent, r: number, c: number) => { if (e.key === 'Enter') { e.preventDefault(); focusCell(r + 1, c) } }
 
-  // Paste rows copied from Excel (columns in sheet order) into the first Name cell.
+  // Paste rows copied from Excel (columns in sheet order) into the first cell.
   function onPaste(e: React.ClipboardEvent, startRow: number) {
     const text = e.clipboardData.getData('text')
     if (!text.includes('\t') && !text.includes('\n')) return
     e.preventDefault()
     const out: Row[] = []
     for (const line of text.replace(/\r/g, '').split('\n').filter(l => l.trim() !== '').slice(0, 200)) {
-      const c = line.split('\t').map(x => x.trim()); const r = blank()
+      let c = line.split('\t').map(x => x.trim()); const r = blank()
+      if (!fixed) { const m = mine.sponsors.find(x => norm(x.label) === norm(c[0] || '') || norm(x.name) === norm(c[0] || '')); if (m) { r.sponsor = m.id; r.sponsorText = m.label } else r.sponsorText = c[0] || ''; c = c.slice(1) }
       r.name = c[0] || ''; r.pvc = c[1] || ''; r.phone = c[2] || ''
       const lga = geo.lgas.find(x => norm(x.name) === norm(c[3] || '')); if (lga) r.lga = lga.id
       if (c[4]) {
@@ -51,47 +148,9 @@ export function useDrafts(sponsorId: string | undefined, enabled: boolean, onSav
       out.push(r)
     }
     setRows(rs => { const next = [...rs]; out.forEach((r, k) => { if (startRow + k < next.length) next[startRow + k] = r; else next.push(r) }); return next })
-    setMsg(`${out.length} rows pasted. Check them, then press Save new rows.`)
+    setMsg(`${out.length} rows pasted. Complete rows save by themselves.`)
   }
-
-  async function save() {
-    setMsg('')
-    if (!sponsorId) return
-    if (!consent) return setMsg('Tick the consent box first')
-    const todo = rows.map((r, i) => ({ r, i })).filter(x => !isEmpty(x.r))
-    if (!todo.length) return setMsg('Nothing to save yet')
-    setBusy(true)
-    const failed = new Map<number, string>(); let saved = 0
-    for (const { r, i } of todo) {
-      const pvc = r.pvc.replace(/[\s-]/g, '').toUpperCase(); const phone = r.phone.replace(/[\s().-]/g, ''); const dob = parseDob(r.dob) || r.dob
-      let e = ''
-      if (r.name.trim().length < 2) e = 'Enter the name'
-      else if (!r.lga || !r.ward) e = 'Choose LGA and ward'
-      else if (r.ward === NEW && r.newWard.trim().length < 2) e = 'Type the ward name'
-      else if (!r.pu) e = 'Choose the polling unit'
-      else if (r.pu === NEW && r.newPu.trim().length < 2) e = 'Type the polling unit name'
-      else if (!r.gender || !r.dis) e = 'Choose gender and status'
-      else if (!dob || !okDob(dob)) e = 'Date of birth must be valid (18 or older). Use DD/MM/YYYY'
-      else if (pvc && !/^[A-Z0-9]{10,25}$/.test(pvc)) e = 'PVC must be 10 to 25 letters and numbers'
-      else if (phone && !/^\+?[0-9]{10,15}$/.test(phone)) e = 'Phone must be 10 to 15 digits'
-      if (e) { failed.set(i, e); continue }
-      try {
-        const wardId = r.ward === NEW ? await geo.addWard(r.lga, r.newWard.trim()) : r.ward
-        const puId = r.pu === NEW ? await geo.addPu(wardId, r.newPu.trim()) : r.pu
-        const { error } = await sb.from('supporter_records').insert({ sponsor_id: sponsorId, full_name: r.name.trim(), pvc_number: pvc || null, phone_number: phone || null,
-          lga_id: r.lga, ward_id: wardId, polling_unit_id: puId, gender: r.gender, disability_status: r.dis, date_of_birth: dob, consent_recorded: true })
-        if (error) failed.set(i, mapErr(error.message)); else saved++
-      } catch (x: any) { failed.set(i, x.message || 'Could not save') }
-    }
-    setRows(rs => {
-      const left: Row[] = []
-      rs.forEach((r, i) => { if (failed.has(i)) left.push({ ...r, err: failed.get(i) }) })
-      return [...left, ...Array.from({ length: Math.max(10 - left.length, 3) }, blank)]
-    })
-    setMsg(`${saved} saved${failed.size ? `, ${failed.size} need fixing (shown in red)` : ''}.`)
-    setBusy(false); if (saved) onSaved()
-  }
-  return { enabled, rows, geo, set, consent, setConsent, busy, msg, save, onKey, onPaste,
+  return { enabled, fixed, mine, pickSponsor, rows, geo, set, msg, pending, online, syncNow: sync, onKey, onPaste,
     addRows: () => setRows(rs => [...rs, ...Array.from({ length: 10 }, blank)]),
     clear: () => setRows(Array.from({ length: 10 }, blank)) }
 }
@@ -104,14 +163,18 @@ const inp = 'block w-full bg-transparent px-2 py-1.5 text-sm outline-none focus:
 export function DraftRows({ d, startNo }: { d: Drafts; startNo: number }) {
   if (!d.enabled) return null
   const { geo } = d
-  return <>{d.rows.map((r, i) => {
+  return <>
+    {!d.fixed && <datalist id="my-sponsors">{d.mine.sponsors.map(s => <option key={s.id} value={s.label} />)}</datalist>}
+    {d.rows.map((r, i) => {
     const wl = geo.wardsOf(r.lga); const pl = geo.pusOf(r.ward === NEW ? '' : r.ward, r.lga)
     const wardLabel = (w: any) => r.lga ? w.name : `${geo.lgaName(w.lga_id)} · ${w.name}`
     const puLabel = (p: any) => r.ward && r.ward !== NEW ? p.name : `${geo.wardName(p.ward_id)} · ${p.name}`
     const code = r.pu && r.pu !== NEW ? geo.pus.find(p => p.id === r.pu)?.delimitation_code : ''
     return (
-      <tr key={`d${i}`} className={r.err ? 'bg-red-50' : 'bg-white'}>
-        <td className={`${td} px-2 py-1.5 text-xs text-slate-400`}>new</td>
+      <tr key={r.k} className={r.err ? 'bg-red-50' : 'bg-white'}>
+        {d.fixed
+          ? <td className={`${td} px-2 py-1.5 text-xs text-slate-400`}>new</td>
+          : <td className={td}><input data-dr={i} data-dc={9} list="my-sponsors" className={`${inp} min-w-[14rem] ${r.sponsorText && !r.sponsor ? 'text-apcred' : ''}`} placeholder="Choose stakeholder" value={r.sponsorText} onChange={e => d.pickSponsor(i, e.target.value)} onKeyDown={e => d.onKey(e, i, 9)} /></td>}
         <td className={`${td} px-2 py-1.5 text-center text-xs text-slate-400`}>{startNo + i}</td>
         <td className={td}><input data-dr={i} data-dc={0} className={`${inp} min-w-[12rem]`} maxLength={150} value={r.name} onChange={e => d.set(i, { name: e.target.value })} onKeyDown={e => d.onKey(e, i, 0)} onPaste={e => d.onPaste(e, i)} /></td>
         <td className={td}><input data-dr={i} data-dc={1} className={`${inp} min-w-[10rem] font-mono uppercase`} maxLength={30} value={r.pvc} onChange={e => d.set(i, { pvc: e.target.value })} onKeyDown={e => d.onKey(e, i, 1)} /></td>
@@ -140,7 +203,7 @@ export function DraftRows({ d, startNo }: { d: Drafts; startNo: number }) {
         <td className={td}><input data-dr={i} data-dc={8} className={`${inp} min-w-[8rem]`} placeholder="DD/MM/YYYY" value={r.dob} onChange={e => d.set(i, { dob: e.target.value })} onKeyDown={e => d.onKey(e, i, 8)} /></td>
         <td className={td}><select data-dr={i} data-dc={6} className={`${inp} min-w-[7rem]`} value={r.gender} onChange={e => d.set(i, { gender: e.target.value })}><option value=""></option>{GENDERS.map(g => <option key={g}>{g}</option>)}</select></td>
         <td className={td}><select data-dr={i} data-dc={7} className={`${inp} min-w-[9rem]`} value={r.dis} onChange={e => d.set(i, { dis: e.target.value })}><option value=""></option>{DIS.map(g => <option key={g}>{g}</option>)}</select></td>
-        <td className={`${td} min-w-[10rem] px-2 py-1.5 text-xs text-apcred`}>{r.err}</td>
+        <td className={`${td} min-w-[10rem] px-2 py-1.5 text-xs ${r.err ? 'text-apcred' : 'text-slate-400'}`}>{r.err || r.hint}</td>
       </tr>)
   })}</>
 }
@@ -148,15 +211,17 @@ export function DraftRows({ d, startNo }: { d: Drafts; startNo: number }) {
 export function DraftBar({ d }: { d: Drafts }) {
   if (!d.enabled) return null
   return (
-    <div className="card space-y-3 p-4">
-      <p className="text-xs text-slate-500">Type in the empty rows at the bottom of the sheet, like Excel. Enter goes down a row and Tab goes across. If a ward or polling unit is not listed, choose &quot;not listed&quot; and type it. It is saved for everyone. You can also paste rows copied from Excel into the first Name cell, with the columns in the same order as the sheet.</p>
-      <label className="flex gap-2 text-sm"><input type="checkbox" className="mt-1" checked={d.consent} onChange={e => d.setConsent(e.target.checked)} />
-        <span>Every person I am saving gave this information voluntarily and agreed to its use after seeing the <a className="underline" href="/privacy" target="_blank">privacy notice</a>.</span></label>
-      {d.msg && <p className={`text-sm ${/need fixing|first|Nothing/.test(d.msg) ? 'text-apcred' : 'text-green-700'}`}>{d.msg}</p>}
+    <div className="card space-y-2 p-4">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className={`rounded-full px-3 py-1 text-xs font-bold ${d.online ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>{d.online ? 'Online' : 'Offline: keep working, rows save on this device'}</span>
+        {d.pending > 0 && <span className="text-amber-700">{d.pending} row{d.pending === 1 ? '' : 's'} waiting to upload</span>}
+        {d.pending > 0 && d.online && <button className="btn-ghost py-1" onClick={d.syncNow}>Upload now</button>}
+      </div>
+      <p className="text-xs text-slate-500">Type in the empty rows. A row saves by itself as soon as every field is filled in correctly. Enter goes down a row and Tab goes across. In the Stakeholder column, start typing the sponsor&apos;s name and pick one. The empty rows below copy it. If a ward or polling unit is not listed, choose &quot;not listed&quot; and type it, and it is saved for everyone. You can also paste rows copied from Excel into the first cell.</p>
+      {d.msg && <p className={`text-sm ${/could not/.test(d.msg) ? 'text-apcred' : 'text-green-700'}`}>{d.msg}</p>}
       <div className="flex flex-wrap gap-2">
-        <button className="btn-green" disabled={d.busy} onClick={d.save}>{d.busy ? 'Saving...' : 'Save new rows'}</button>
         <button className="btn-ghost" onClick={d.addRows}>Add 10 more rows</button>
-        <button className="btn-ghost" onClick={() => confirm('Clear all the new rows you have not saved yet?') && d.clear()}>Clear new rows</button>
+        <button className="btn-ghost" onClick={() => confirm('Clear all the new rows you have not finished yet?') && d.clear()}>Clear unfinished rows</button>
       </div>
     </div>
   )
