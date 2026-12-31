@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation'
 import { requireRole } from '@/lib/auth'
 import { supabaseServer } from '@/lib/supabase/server'
 import { Header, Footer } from '@/components/Chrome'
-import SponsorWorkspace from '@/components/SponsorWorkspace'
+import Sheet from '@/components/Sheet'
 export const dynamic = 'force-dynamic'
 export default async function SponsorPage({ params }: { params: { id: string } }) {
   const { name, role } = await requireRole(['operator', 'admin'])
@@ -23,7 +23,7 @@ export default async function SponsorPage({ params }: { params: { id: string } }
             {sp.status !== 'active' ? 'This sponsor is inactive. You can view records but not add new ones.' : 'Enter the voters this sponsor brings below.'}
           </p>
         </section>
-        <SponsorWorkspace sponsorId={sp.id} canExport={role === 'admin'} canAdd={sp.status === 'active'} />
+        <Sheet sponsorId={sp.id} canExport={role === 'admin'} canAdd={sp.status === 'active'} />
       </main>
       <Footer />
     </div>

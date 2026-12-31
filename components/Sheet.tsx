@@ -1,38 +1,23 @@
 'use client'
 import { useCallback, useEffect, useState } from 'react'
 import { supabaseBrowser } from '@/lib/supabase/client'
+import { useGeo } from '@/lib/geo'
+import { DraftBar, DraftRows, GENDERS, DIS, NEW, mapErr, okDob, useDrafts } from './EntryGrid'
 
 const sb = supabaseBrowser()
-const GENDERS = ['Male', 'Female', 'Prefer not to say']
-const DIS = ['Person with Disability', 'Non-disabled', 'Prefer not to say']
-const PAGE = 25
-const NEW = '__new__'
-const mapErr = (m: string) => /supporter_pvc_uniq|duplicate key/i.test(m) ? 'This PVC number has already been recorded for another voter.' : m.replace(/^.*(This PVC number is already recorded under sponsor: .*)$/, '$1')
-const okDob = (d: string) => { const t = new Date(d), m = new Date(); m.setFullYear(m.getFullYear() - 18); return !isNaN(+t) && t <= m && t.getFullYear() >= 1900 }
-
-function useOpts(table: string, col: string | null, parent: string) {
-  const [o, setO] = useState<any[]>([])
-  useEffect(() => {
-    let on = true
-    if (col && !parent) { setO([]); return }
-    let q = sb.from(table).select('*').order('name').limit(1000)
-    if (col) q = q.eq(col, parent)
-    q.then(r => { if (on) setO(r.data || []) })
-    return () => { on = false }
-  }, [table, col, parent])
-  return o
-}
+const PAGE = 100
 
 function RecordForm({ initial, sponsorId, onClose, onSaved }: { initial?: any; sponsorId?: string; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState<any>(initial ? { ...initial, pvc_number: initial.pvc_number ?? '', phone_number: initial.phone_number ?? '' } : { full_name: '', pvc_number: '', phone_number: '', lga_id: '', ward_id: '', polling_unit_id: '', gender: '', disability_status: '', date_of_birth: '', consent: false })
-  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [newPu, setNewPu] = useState('')
-  const lgas = useOpts('local_governments', null, ''), wards = useOpts('wards', 'lga_id', f.lga_id), pus = useOpts('polling_units', 'ward_id', f.ward_id)
+  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [newPu, setNewPu] = useState(''); const [newWard, setNewWard] = useState('')
+  const geo = useGeo(); const wards = geo.wardsOf(f.lga_id); const pus = f.ward_id === NEW ? [] : geo.pusOf(f.ward_id, '')
   const set = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }))
-  const code = pus.find(p => p.id === f.polling_unit_id)?.delimitation_code || ''
+  const code = geo.pus.find(p => p.id === f.polling_unit_id)?.delimitation_code || ''
   async function save() {
     if (f.full_name.trim().length < 2) return setErr('Enter the full name')
-    const addingPu = f.polling_unit_id === NEW
-    if (!f.lga_id || !f.ward_id || !f.polling_unit_id) return setErr('Select LGA, ward and polling unit')
+    const addingWard = f.ward_id === NEW; const addingPu = addingWard || f.polling_unit_id === NEW
+    if (!f.lga_id || !f.ward_id || !(f.polling_unit_id || addingWard)) return setErr('Select LGA, ward and polling unit')
+    if (addingWard && newWard.trim().length < 2) return setErr('Type the ward name')
     if (addingPu && newPu.trim().length < 2) return setErr('Type the polling unit name')
     if (!f.gender || !f.disability_status) return setErr('Select gender and disability status')
     if (!f.date_of_birth || !okDob(f.date_of_birth)) return setErr('Enter a valid date of birth (18 or older)')
@@ -42,13 +27,12 @@ function RecordForm({ initial, sponsorId, onClose, onSaved }: { initial?: any; s
     if (phone && !/^\+?[0-9]{10,15}$/.test(phone)) return setErr('Phone number must be 10 to 15 digits')
     if (!f.consent) return setErr('Consent must be confirmed')
     setBusy(true); setErr('')
-    let puId = f.polling_unit_id
-    if (addingPu) {
-      const r = await sb.rpc('add_polling_unit', { p_ward_id: f.ward_id, p_name: newPu.trim() })
-      if (r.error || !r.data) { setErr(r.error?.message || 'Could not add the polling unit'); setBusy(false); return }
-      puId = r.data
-    }
-    const row: any = { full_name: f.full_name.trim(), pvc_number: pvc || null, phone_number: phone || null, lga_id: f.lga_id, ward_id: f.ward_id, polling_unit_id: puId, gender: f.gender, disability_status: f.disability_status, date_of_birth: f.date_of_birth, consent_recorded: true }
+    let wardId = f.ward_id, puId = f.polling_unit_id
+    try {
+      if (addingWard) wardId = await geo.addWard(f.lga_id, newWard.trim())
+      if (addingPu) puId = await geo.addPu(wardId, newPu.trim())
+    } catch (x: any) { setErr(x.message || 'Could not add it'); setBusy(false); return }
+    const row: any = { full_name: f.full_name.trim(), pvc_number: pvc || null, phone_number: phone || null, lga_id: f.lga_id, ward_id: wardId, polling_unit_id: puId, gender: f.gender, disability_status: f.disability_status, date_of_birth: f.date_of_birth, consent_recorded: true }
     if (!initial) row.sponsor_id = sponsorId
     const { error } = initial ? await sb.from('supporter_records').update(row).eq('id', initial.id) : await sb.from('supporter_records').insert(row)
     if (error) { setErr(mapErr(error.message)); setBusy(false) } else { onSaved(); onClose() }
@@ -61,11 +45,12 @@ function RecordForm({ initial, sponsorId, onClose, onSaved }: { initial?: any; s
         <L t="Name"><input className="input" maxLength={150} value={f.full_name} onChange={e => set('full_name', e.target.value)} /></L>
         <L t="PVC Number (optional)"><input className="input font-mono uppercase" maxLength={30} placeholder="e.g. 90F5B2C8A1D3E4F5A6B" value={f.pvc_number} onChange={e => set('pvc_number', e.target.value)} /></L>
         <L t="Phone number (optional)"><input className="input" type="tel" inputMode="tel" maxLength={20} placeholder="e.g. 08012345678" value={f.phone_number} onChange={e => set('phone_number', e.target.value)} /></L>
-        <L t="Local Government Area"><select className="input" value={f.lga_id} onChange={e => setF({ ...f, lga_id: e.target.value, ward_id: '', polling_unit_id: '' })}><option value="">Select</option>{lgas.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></L>
-        <L t="Ward"><select className="input" value={f.ward_id} disabled={!f.lga_id} onChange={e => setF({ ...f, ward_id: e.target.value, polling_unit_id: '' })}><option value="">Select</option>{wards.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></L>
-        <L t="Polling Unit"><select className="input" value={f.polling_unit_id} disabled={!f.ward_id} onChange={e => set('polling_unit_id', e.target.value)}><option value="">Select</option>{pus.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}{f.ward_id && <option value={NEW}>+ My polling unit is not listed</option>}</select></L>
-        {f.polling_unit_id === NEW && <L t="Type the polling unit name"><input className="input" maxLength={150} placeholder="e.g. Sabon Gari Primary School" value={newPu} onChange={e => setNewPu(e.target.value)} /></L>}
-        <L t="Delimitation Code"><input className="input bg-slate-50" readOnly value={f.polling_unit_id === NEW ? 'Assigned automatically when you save' : code || initial?.delimitation_code || ''} /></L>
+        <L t="Local Government Area"><select className="input" value={f.lga_id} onChange={e => setF({ ...f, lga_id: e.target.value, ward_id: '', polling_unit_id: '' })}><option value="">Select</option>{geo.lgas.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></L>
+        <L t="Ward"><select className="input" value={f.ward_id} onChange={e => setF({ ...f, ward_id: e.target.value, polling_unit_id: e.target.value === NEW ? NEW : '' })}><option value="">{f.lga_id ? 'Select' : 'Select the LGA first'}</option>{wards.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}{f.lga_id && <option value={NEW}>+ My ward is not listed</option>}</select></L>
+        {f.ward_id === NEW && <L t="Type the ward name"><input className="input" maxLength={150} value={newWard} onChange={e => setNewWard(e.target.value)} /></L>}
+        {f.ward_id !== NEW && <L t="Polling Unit"><select className="input" value={f.polling_unit_id} onChange={e => set('polling_unit_id', e.target.value)}><option value="">{f.ward_id ? 'Select' : 'Select the ward first'}</option>{pus.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}{f.ward_id && <option value={NEW}>+ My polling unit is not listed</option>}</select></L>}
+        {(f.polling_unit_id === NEW) && <L t="Type the polling unit name"><input className="input" maxLength={150} placeholder="e.g. Sabon Gari Primary School" value={newPu} onChange={e => setNewPu(e.target.value)} /></L>}
+        <L t="Delimitation Code"><input className="input bg-slate-50" readOnly value={f.polling_unit_id === NEW || f.ward_id === NEW ? 'Assigned automatically when you save' : code || initial?.delimitation_code || ''} /></L>
         <div className="grid grid-cols-2 gap-3">
           <L t="Gender"><select className="input" value={f.gender} onChange={e => set('gender', e.target.value)}><option value="">Select</option>{GENDERS.map(g => <option key={g}>{g}</option>)}</select></L>
           <L t="Status"><select className="input" value={f.disability_status} onChange={e => set('disability_status', e.target.value)}><option value="">Select</option>{DIS.map(g => <option key={g}>{g}</option>)}</select></L>
@@ -92,17 +77,17 @@ function Cell({ r, field, type, opts, reload, setMsg }: any) {
     const { error } = await sb.from('supporter_records').update({ [field]: field === 'pvc_number' || field === 'phone_number' ? (val.trim() || null) : val }).eq('id', r.id)
     if (error) setMsg(mapErr(error.message)); reload()
   }
-  if (!on) return <span className="block min-h-[1.5rem] cursor-text" onClick={() => { setV(r[field] ?? ''); setOn(true) }}>{r[field]}</span>
-  if (opts) return <select autoFocus className="input py-1" value={v} onChange={e => commit(e.target.value)} onBlur={() => setOn(false)}>{opts.map((o: string) => <option key={o}>{o}</option>)}</select>
-  return <input autoFocus className="input py-1" type={type} value={v} onChange={e => setV(e.target.value)} onBlur={() => commit(v)} onKeyDown={e => { if (e.key === 'Enter') commit(v); if (e.key === 'Escape') setOn(false) }} />
+  if (!on) return <span className="block min-h-[1.5rem] min-w-[4rem] max-w-[16rem] cursor-text truncate" title={String(r[field] ?? '')} onClick={() => { setV(r[field] ?? ''); setOn(true) }}>{r[field]}</span>
+  if (opts) return <select autoFocus className="input min-w-[8rem] py-1" value={v} onChange={e => commit(e.target.value)} onBlur={() => setOn(false)}>{opts.map((o: string) => <option key={o}>{o}</option>)}</select>
+  return <input autoFocus className="input min-w-[8rem] py-1" type={type} value={v} onChange={e => setV(e.target.value)} onBlur={() => commit(v)} onKeyDown={e => { if (e.key === 'Enter') commit(v); if (e.key === 'Escape') setOn(false) }} />
 }
 
-export default function Sheet({ admin = false, sponsorId, canExport = false }: { admin?: boolean; sponsorId?: string; canExport?: boolean }) {
+export default function Sheet({ admin = false, sponsorId, canExport = false, canAdd = false }: { admin?: boolean; sponsorId?: string; canExport?: boolean; canAdd?: boolean }) {
   const [rows, setRows] = useState<any[]>([]); const [total, setTotal] = useState(0); const [page, setPage] = useState(0)
-  const [sort, setSort] = useState({ col: 'created_at', asc: false })
+  const [sort, setSort] = useState({ col: 'created_at', asc: true })
   const [f, setF] = useState({ q: '', lga: '', ward: '', pu: '', gender: '', dis: '' })
   const [stats, setStats] = useState<any>({}); const [form, setForm] = useState<any>(null); const [msg, setMsg] = useState('')
-  const lgas = useOpts('local_governments', null, ''), wards = useOpts('wards', 'lga_id', f.lga), pus = useOpts('polling_units', 'ward_id', f.ward)
+  const geo = useGeo()
 
   const query = useCallback(() => {
     let q = sb.from('supporter_records').select('*, local_governments(name), wards(name), polling_units(name), sponsors(sponsor_name), entered:profiles!entered_by(full_name)', { count: 'exact' })
@@ -118,8 +103,10 @@ export default function Sheet({ admin = false, sponsorId, canExport = false }: {
     const s = await sb.rpc('scope_stats', { p_sponsor: sponsorId ?? null }); if (s.data) setStats(s.data)
   }, [query, sort, page, sponsorId])
   useEffect(() => { load() }, [load])
+  const drafts = useDrafts(sponsorId, canAdd && !admin && !!sponsorId, () => { load() })
   const flt = (k: string, v: string) => { setPage(0); setF(p => ({ ...p, [k]: v, ...(k === 'lga' ? { ward: '', pu: '' } : {}), ...(k === 'ward' ? { pu: '' } : {}) })) }
-  const th = (label: string, col?: string) => <th key={label} className="whitespace-nowrap border-b border-slate-200 bg-green-50 px-3 py-3 text-left text-xs font-bold uppercase text-navy">
+  const fWards = geo.wardsOf(f.lga); const fPus = geo.pusOf(f.ward, f.lga)
+  const th = (label: string, col?: string) => <th key={label} className="sticky top-0 z-10 whitespace-nowrap border border-slate-300 bg-green-100 px-2 py-2 text-left text-xs font-bold uppercase text-navy">
     {col ? <button onClick={() => setSort(s => ({ col, asc: s.col === col ? !s.asc : true }))}>{label}{sort.col === col ? (sort.asc ? ' ▲' : ' ▼') : ''}</button> : label}</th>
 
   async function del(r: any) {
@@ -154,37 +141,37 @@ export default function Sheet({ admin = false, sponsorId, canExport = false }: {
     <div className="space-y-4">
       {!admin && <div className="grid grid-cols-2 gap-3 md:grid-cols-5">{card('Total records', stats.total)}{card('Male', stats.male)}{card('Female', stats.female)}{card('With disability', stats.pwd)}{card('Without disability', stats.non_pwd)}</div>}
       <div className="flex flex-wrap items-center gap-2">
-        {!admin && <button className="btn-green" onClick={() => setForm({})}>+ Add new record</button>}
         <input className="input max-w-xs" placeholder="Search name, PVC or phone" value={f.q} onChange={e => flt('q', e.target.value)} />
         {(admin || canExport) && <><button className="btn-ghost" onClick={() => exportAs('xlsx')}>Export Excel</button>
         <button className="btn-ghost" onClick={() => exportAs('csv')}>Export CSV</button></>}
       </div>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-        <select className="input" value={f.lga} onChange={e => flt('lga', e.target.value)}><option value="">All LGAs</option>{lgas.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
-        <select className="input" value={f.ward} disabled={!f.lga} onChange={e => flt('ward', e.target.value)}><option value="">All wards</option>{wards.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
-        <select className="input" value={f.pu} disabled={!f.ward} onChange={e => flt('pu', e.target.value)}><option value="">All polling units</option>{pus.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
+        <select className="input" value={f.lga} onChange={e => flt('lga', e.target.value)}><option value="">All LGAs</option>{geo.lgas.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
+        <select className="input" value={f.ward} onChange={e => { const w = geo.wards.find(x => x.id === e.target.value); setPage(0); setF(p => ({ ...p, ward: e.target.value, pu: '', ...(w && !p.lga ? { lga: w.lga_id } : {}) })) }}><option value="">All wards</option>{fWards.map(o => <option key={o.id} value={o.id}>{f.lga ? o.name : `${geo.lgaName(o.lga_id)} · ${o.name}`}</option>)}</select>
+        <select className="input" value={f.pu} onChange={e => flt('pu', e.target.value)}><option value="">{f.ward || f.lga ? 'All polling units' : 'All polling units (pick an LGA first)'}</option>{fPus.map(o => <option key={o.id} value={o.id}>{f.ward ? o.name : `${geo.wardName(o.ward_id)} · ${o.name}`}</option>)}</select>
         <select className="input" value={f.gender} onChange={e => flt('gender', e.target.value)}><option value="">All genders</option>{GENDERS.map(g => <option key={g}>{g}</option>)}</select>
         <select className="input" value={f.dis} onChange={e => flt('dis', e.target.value)}><option value="">All statuses</option>{DIS.map(g => <option key={g}>{g}</option>)}</select>
       </div>
       {msg && <p className="text-sm text-apcred">{msg}</p>}
-      <div className="card overflow-hidden overflow-x-auto">
-        <table className="min-w-[1250px] w-full text-sm">
+      <div className="max-h-[75vh] overflow-auto border border-slate-300 bg-white shadow-sm">
+        <table className="w-max min-w-full border-collapse text-sm">
           <thead><tr>{[th('Stakeholder'), ...(admin ? [th('Entered by')] : []), th('S/N'), th('Name', 'full_name'), th('PVC Number', 'pvc_number'), th('Phone Number', 'phone_number'), th('LGA'), th('Ward'), th('Polling Unit'), th('Delimitation Code', 'delimitation_code'), th('Date of Birth', 'date_of_birth'), th('Gender', 'gender'), th('Status', 'disability_status'), th('')]}</tr></thead>
           <tbody>{rows.map((r, i) => (
-            <tr key={r.id} className="border-b border-slate-100 hover:bg-green-50/50">
-              <td className="px-3 py-2">{r.sponsors?.sponsor_name}</td>{admin && <td className="px-3 py-2 text-slate-500">{r.entered?.full_name}</td>}
-              <td className="px-3 py-2 text-slate-500">{page * PAGE + i + 1}</td>
-              <td className="px-3 py-2"><Cell r={r} field="full_name" type="text" reload={load} setMsg={setMsg} /></td>
-              <td className="px-3 py-2 font-mono text-xs"><Cell r={r} field="pvc_number" type="text" reload={load} setMsg={setMsg} /></td>
-              <td className="px-3 py-2"><Cell r={r} field="phone_number" type="tel" reload={load} setMsg={setMsg} /></td>
-              <td className="px-3 py-2">{r.local_governments?.name}</td><td className="px-3 py-2">{r.wards?.name}</td><td className="px-3 py-2">{r.polling_units?.name}</td>
-              <td className="px-3 py-2 font-mono text-xs">{r.delimitation_code}</td>
-              <td className="px-3 py-2"><Cell r={r} field="date_of_birth" type="date" reload={load} setMsg={setMsg} /></td>
-              <td className="px-3 py-2"><Cell r={r} field="gender" opts={GENDERS} reload={load} setMsg={setMsg} /></td>
-              <td className="px-3 py-2"><Cell r={r} field="disability_status" opts={DIS} reload={load} setMsg={setMsg} /></td>
-              <td className="whitespace-nowrap px-3 py-2 text-right"><button className="mr-3 text-navy underline" onClick={() => setForm(r)}>Edit</button><button className="text-apcred underline" onClick={() => del(r)}>Delete</button></td>
+            <tr key={r.id} className="hover:bg-green-50/60">
+              <td className="border border-slate-300 px-2 py-1.5"><div className="max-w-[14rem] truncate" title={r.sponsors?.sponsor_name}>{r.sponsors?.sponsor_name}</div></td>{admin && <td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap text-slate-500">{r.entered?.full_name}</td>}
+              <td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap text-slate-500">{page * PAGE + i + 1}</td>
+              <td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap"><Cell r={r} field="full_name" type="text" reload={load} setMsg={setMsg} /></td>
+              <td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap font-mono text-xs"><Cell r={r} field="pvc_number" type="text" reload={load} setMsg={setMsg} /></td>
+              <td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap"><Cell r={r} field="phone_number" type="tel" reload={load} setMsg={setMsg} /></td>
+              <td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap">{r.local_governments?.name}</td><td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap">{r.wards?.name}</td><td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap">{r.polling_units?.name}</td>
+              <td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap font-mono text-xs">{r.delimitation_code}</td>
+              <td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap"><Cell r={r} field="date_of_birth" type="date" reload={load} setMsg={setMsg} /></td>
+              <td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap"><Cell r={r} field="gender" opts={GENDERS} reload={load} setMsg={setMsg} /></td>
+              <td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap"><Cell r={r} field="disability_status" opts={DIS} reload={load} setMsg={setMsg} /></td>
+              <td className="border border-slate-300 px-2 py-1.5 whitespace-nowrap text-right"><button className="mr-3 text-navy underline" onClick={() => setForm(r)}>Edit</button><button className="text-apcred underline" onClick={() => del(r)}>Delete</button></td>
             </tr>))}
-            {!rows.length && <tr><td colSpan={12} className="px-3 py-8 text-center text-slate-500">No records yet</td></tr>}
+            {!rows.length && !drafts.enabled && <tr><td colSpan={14} className="border border-slate-300 px-3 py-8 text-center text-slate-500">No records yet</td></tr>}
+            <DraftRows d={drafts} startNo={page * PAGE + rows.length + 1} />
           </tbody>
         </table>
       </div>
@@ -192,6 +179,7 @@ export default function Sheet({ admin = false, sponsorId, canExport = false }: {
         <span>{total} records</span>
         <div className="flex items-center gap-2"><button className="btn-ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page + 1} of {pages}</span><button className="btn-ghost" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Next</button></div>
       </div>
+      <DraftBar d={drafts} />
       {form && <RecordForm initial={form.id ? form : undefined} sponsorId={sponsorId} onClose={() => setForm(null)} onSaved={load} />}
     </div>
   )

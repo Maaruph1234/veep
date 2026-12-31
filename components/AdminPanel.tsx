@@ -64,7 +64,7 @@ export default function AdminPanel() {
   const [tab, setTab] = useState<'sponsors' | 'operators' | 'import' | 'records' | 'audit'>('sponsors')
   const [ops, setOps] = useState<any[]>([]); const [cats, setCats] = useState<any[]>([]); const [audit, setAudit] = useState<any[]>([])
   const [tot, setTot] = useState<any>({}); const [stats, setStats] = useState<any>({}); const [msg, setMsg] = useState(''); const [key, setKey] = useState(0)
-  const [cred, setCred] = useState<{ who: string; email?: string; password: string } | null>(null)
+  const [copied, setCopied] = useState(false); const [cred, setCred] = useState<{ who: string; email?: string; password: string } | null>(null)
   const [nOp, setNOp] = useState({ name: '', email: '', see_all: false }); const [picked, setPicked] = useState<Picked[]>([]); const [nSp, setNSp] = useState({ name: '', category_id: '', operator_id: '' })
   const load = useCallback(async () => {
     const [t, s, c, a] = await Promise.all([sb.rpc('sponsor_totals'), sb.rpc('scope_stats'), sb.from('sponsor_categories').select('id,name,quota').order('sort'), sb.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100)])
@@ -90,7 +90,7 @@ export default function AdminPanel() {
       {msg && <p className="text-sm text-apcred">{msg}</p>}
       {cred && <div className="card border-green-600 bg-green-50 p-4 text-sm"><p className="font-semibold">Login for {cred.who} (shown once, copy it now)</p>
         {cred.email && <p className="mt-1">Email: <b>{cred.email}</b></p>}<code className="mt-2 block break-all rounded bg-white p-2">{cred.password}</code>
-        <div className="mt-2 flex gap-2"><button className="btn-primary" onClick={() => navigator.clipboard.writeText(cred.email ? `Email: ${cred.email}\nPassword: ${cred.password}` : cred.password)}>Copy</button><button className="btn-ghost" onClick={() => setCred(null)}>Done</button></div></div>}
+        <div className="mt-2 flex gap-2"><button className="btn-primary" onClick={async () => { try { await navigator.clipboard.writeText(cred.email ? `Email: ${cred.email}\nPassword: ${cred.password}` : cred.password); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch { setMsg('Could not copy. Select the password and copy it by hand.') } }}>{copied ? 'Copied ✓' : 'Copy'}</button><button className="btn-ghost" onClick={() => setCred(null)}>Done</button></div></div>}
 
       {tab === 'sponsors' && <>
         <div className="card grid gap-3 p-4 text-sm sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
