@@ -15,12 +15,13 @@ export default function Privacy() {
         <ul className="list-disc space-y-1 pl-5">
           <li>Full name</li>
           <li>Permanent Voter Card (PVC) number, where you choose to give it</li>
+          <li>Phone number, where you choose to give it</li>
           <li>Local Government Area, ward, polling unit and its delimitation code</li>
           <li>Gender and disability status (you may choose &quot;Prefer not to say&quot;)</li>
           <li>Date of birth (we only record adults aged 18 or over)</li>
           <li>A record that you agreed to this notice, and when and by whom your record was entered</li>
         </ul>
-        <p>We do not collect your phone number, home address or photograph.</p>
+        <p>We do not collect your home address or photograph.</p>
 
         <H>Why we collect it</H>
         <p>For the Directorate&apos;s planning and community engagement work. We use it to keep an accurate record of people by location, such as LGA, ward and polling unit, and to plan activities from those figures. We do not use your data for advertising and we do not sell it.</p>

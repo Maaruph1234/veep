@@ -81,8 +81,8 @@ export default function AdminPanel() {
   const cardFor = (t: string, v: any) => <div key={t} className="card border-t-4 border-t-green-600 p-4"><div className="text-xs text-slate-500">{t}</div><div className="text-3xl font-extrabold text-navy">{v ?? 0}</div></div>
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        {cardFor('Sponsors', tot.sponsors)}{cardFor('Not assigned', tot.unassigned)}{cardFor('Voters recorded', tot.records)}{cardFor('Total target', tot.quota_total)}{cardFor('Male / Female', `${stats.male ?? 0} / ${stats.female ?? 0}`)}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {cardFor('Sponsors', tot.sponsors)}{cardFor('Not assigned', tot.unassigned)}{cardFor('Voters recorded', tot.records)}{cardFor('Male / Female', `${stats.male ?? 0} / ${stats.female ?? 0}`)}
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <div className="inline-flex flex-wrap rounded-full bg-navy p-1.5">{T('sponsors', 'Sponsors')}{T('operators', 'Operators')}{T('import', 'Import sponsors')}{T('records', 'All records')}{T('audit', 'Audit log')}</div>
@@ -95,7 +95,7 @@ export default function AdminPanel() {
       {tab === 'sponsors' && <>
         <div className="card grid gap-3 p-4 text-sm sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
           <label className="block"><span className="mb-1 block font-medium">Sponsor name</span><input className="input" value={nSp.name} onChange={e => setNSp({ ...nSp, name: e.target.value })} /></label>
-          <label className="block"><span className="mb-1 block font-medium">Position</span><select className="input" value={nSp.category_id} onChange={e => setNSp({ ...nSp, category_id: e.target.value })}><option value="">Select</option>{cats.map(c => <option key={c.id} value={c.id}>{c.name} ({c.quota})</option>)}</select></label>
+          <label className="block"><span className="mb-1 block font-medium">Position</span><select className="input" value={nSp.category_id} onChange={e => setNSp({ ...nSp, category_id: e.target.value })}><option value="">Select</option>{cats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
           <label className="block"><span className="mb-1 block font-medium">Operator (optional)</span><select className="input" value={nSp.operator_id} onChange={e => setNSp({ ...nSp, operator_id: e.target.value })}><option value="">Not assigned</option>{ops.filter(o => o.status === 'active').map(o => <option key={o.id} value={o.id}>{o.full_name}</option>)}</select></label>
           <button className="btn-green" onClick={() => act(() => post('/api/admin/sponsors', { action: 'create', name: nSp.name, category_id: nSp.category_id, operator_id: nSp.operator_id || undefined }), () => setNSp({ name: '', category_id: '', operator_id: '' }))}>Add sponsor</button>
         </div>

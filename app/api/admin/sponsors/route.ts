@@ -39,6 +39,18 @@ async function handle(req: Request) {
     return NextResponse.json({ ok: true, id: data.id })
   }
 
+  if (b.action === 'delete') {
+    const ids: string[] = [...new Set<string>((Array.isArray(b.sponsor_ids) ? b.sponsor_ids : []).map(String))].slice(0, 200)
+    if (!ids.length) return bad('Select a sponsor first')
+    let records = 0
+    for (const id of ids) { const { count } = await db.from('supporter_records').select('id', { count: 'exact', head: true }).eq('sponsor_id', id); records += count || 0 }
+    if (records > 0 && b.confirm_records !== true) return bad(`These sponsors have ${records} voter records. Confirm to delete them too.`)
+    const { error } = await db.from('sponsors').delete().in('id', ids)   // voter records and assignments go with them
+    if (error) return bad(error.message, 500)
+    await log('delete_sponsors', null, { sponsors: ids.length, records })
+    return NextResponse.json({ ok: true, deleted: ids.length, records })
+  }
+
   if (b.action === 'update') {
     const patch: any = {}
     if (b.name !== undefined) { const n = cleanName(b.name); if (n.length < 2 || n.length > 120) return bad('Enter the sponsor name'); patch.sponsor_name = n }
