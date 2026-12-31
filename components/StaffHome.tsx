@@ -2,7 +2,6 @@
 import { useEffect, useState } from 'react'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import { createSponsor } from '@/lib/mySponsors'
-import Sheet from './Sheet'
 import Sponsors from './Sponsors'
 const sb = supabaseBrowser()
 
@@ -15,7 +14,7 @@ export default function StaffHome() {
     if (!cat) return setMsg({ ok: false, t: 'Choose the sponsor type' })
     if (name.trim().length < 2) return setMsg({ ok: false, t: 'Enter the sponsor name' })
     setBusy(true)
-    try { await createSponsor(name.trim(), +cat); setMsg({ ok: true, t: `${name.trim()} added. Choose them in the Stakeholder column below.` }); setName(''); setKey(k => k + 1) }
+    try { await createSponsor(name.trim(), +cat); setMsg({ ok: true, t: `${name.trim()} added. Click Enter voters next to their name to start.` }); setName(''); setKey(k => k + 1) }
     catch (x: any) { setMsg({ ok: false, t: x.message }) }
     setBusy(false)
   }
@@ -32,8 +31,7 @@ export default function StaffHome() {
         </div>
         {msg && <p className={msg.ok ? 'text-green-700' : 'text-apcred'}>{msg.t}</p>}
       </form>
-      <section className="space-y-2"><h2 className="text-lg font-bold text-navy">Enter voters</h2><Sheet canAdd /></section>
-      <section className="space-y-2"><h2 className="text-lg font-bold text-navy">My sponsors</h2><Sponsors refreshKey={key} /></section>
+      <section className="space-y-2"><h2 className="text-lg font-bold text-navy">My sponsors</h2><p className="text-sm text-slate-600">Click a sponsor to enter voters and see their records.</p><Sponsors refreshKey={key} /></section>
     </div>
   )
 }
